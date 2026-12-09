@@ -7,17 +7,16 @@
 | It writes term-test-report.txt in the current folder. Each line is
 |   RESULT PASS|FAIL|SKIP|INFO  name  detail
 |
-| AUTO mode : the file term-test.auto exists (term-test-harness.py creates it).
-|             The program prints  @@WAIT name SEND hex  and the harness types
-|             those bytes, so the keyboard/mouse/resize tests run unattended.
-| MANUAL    : without that file you do the action yourself (15 s per test,
-|             no action = SKIP).
+| It never waits for a key by itself. The keyboard / mouse / resize tests run only when
+|   term-test.auto    exists : term-test-harness.py types the keys (CI, unattended)
+|   term-test.manual  exists : you press each key yourself (15 s per test, no key = SKIP)
+| and they are skipped when term-test.noinput exists (harness --no-input).
 
 ^r3/lib/console.r3
 ^r3/lib/str.r3
 
 #npass 0 #nfail 0 #nskip 0
-#auto 0
+#auto 0 #noinput 0 #manual 0 #keys 0
 #tend 0
 #tn 0 #tw 0 #tg 0 #lo 0 #hi 0
 #kn 0 #kk 0
@@ -312,12 +311,24 @@
 		rows 24 "resize/rows" eq
 		) drop ;
 
+:calckeys | -- ; keys = manual, or harness and not --no-input
+	manual 1? ( drop 1 'keys ! ; ) drop
+	noinput 1? ( drop ; ) drop
+	auto 'keys ! ;
+
+:t-input
+	keys 0? ( drop "keyboard, mouse and resize tests skipped (use term-test-harness.py, or create term-test.manual)" "input" info ; ) drop
+	t-keys t-utf8 t-typeahead t-burst t-mouse t-resize ;
+
 :main
 	"term-test-report.txt" delete
 	"term-test.auto" filexist bool 'auto !
+	"term-test.noinput" filexist bool 'noinput !
+	"term-test.manual" filexist bool 'manual !
+	calckeys
 	"@@START" .println
 	t-os t-contract t-size t-clock t-date t-files t-buffer t-inkey
-	t-keys t-utf8 t-typeahead t-burst t-mouse t-resize
+	t-input
 	nskip nfail npass "@@DONE pass=%d fail=%d skip=%d" sprint logln ;
 
 : main .free ;

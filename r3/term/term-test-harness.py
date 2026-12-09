@@ -127,12 +127,17 @@ def main():
     ap.add_argument('--rows', type=int, default=30)
     ap.add_argument('--timeout', type=int, default=240)
     ap.add_argument('--strict', action='store_true', help='exit 1 if any test FAILs')
+    ap.add_argument('--no-input', action='store_true',
+                    help='skip the keyboard, mouse and resize tests (only output/clock/files tests run)')
     a = ap.parse_args()
     if os.path.exists(a.vm):
         a.vm = os.path.abspath(a.vm)
 
     auto_flag = 'term-test.auto'
     open(auto_flag, 'w').write('1')
+    noinput_flag = 'term-test.noinput'
+    if a.no_input:
+        open(noinput_flag, 'w').write('1')
     results, log, harness_res = [], [], []
     raw_before = None
     t = Term([a.vm, a.script], a.cols, a.rows)
@@ -205,10 +210,11 @@ def main():
             time.sleep(0.3)
             flags_after = t.termios_flags()
         t.finish()
-        try:
-            os.remove(auto_flag)
-        except OSError:
-            pass
+        for fl in (auto_flag, noinput_flag):
+            try:
+                os.remove(fl)
+            except OSError:
+                pass
 
     # restore check (posix): ICANON ($100 linux/$100 mac) and ECHO ($8) must be back
     if not IS_WIN and done:

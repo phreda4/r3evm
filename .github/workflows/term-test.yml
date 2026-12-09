@@ -1,8 +1,8 @@
 name: term-test
 
-# Runs r3/term/term-test.r3 on Windows, Linux and macOS inside a pseudo terminal
-# (pty on Linux/macOS, ConPTY through pywinpty on Windows).
-# Each job uploads its report; the results table also shows in the job summary.
+# Builds the r3 VM from r3.cpp with the repo Makefiles and runs r3/term/term-test.r3 on
+# Windows, Linux and macOS inside a pseudo terminal (pty on Linux/macOS, ConPTY with
+# pywinpty on Windows). Each job uploads its report and shows the table in the job summary.
 
 on:
   workflow_dispatch:
@@ -11,8 +11,14 @@ on:
         description: 'Fail the job when any test FAILs'
         type: boolean
         default: false
+      keys:
+        description: 'Run the keyboard, mouse and resize tests (typed by the harness)'
+        type: boolean
+        default: true
   push:
     paths:
+      - 'r3.cpp'
+      - 'Makefile*'
       - 'r3/lib/console.r3'
       - 'r3/lib/core.r3'
       - 'r3/lib/win/**'
@@ -23,6 +29,8 @@ on:
       - '.github/workflows/term-test.yml'
   pull_request:
     paths:
+      - 'r3.cpp'
+      - 'Makefile*'
       - 'r3/lib/console.r3'
       - 'r3/lib/core.r3'
       - 'r3/lib/win/**'
@@ -40,11 +48,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux,   os: ubuntu-latest,  vm: ./r3lin }
-          - { name: macos,   os: macos-latest,   vm: ./r3mac }
-          - { name: windows, os: windows-latest, vm: r3.exe }
+          - { name: linux,   os: ubuntu-latest,  build: 'make -f Makefile r3lin',       vm: ./r3lin }
+          - { name: macos,   os: macos-latest,   build: 'make -f Makefile.mac r3mac',   vm: ./r3mac }
+          - { name: windows, os: windows-latest, build: 'make -f Makefile.win r3.exe',  vm: r3.exe }
     steps:
       - uses: actions/checkout@v4
+
+      - name: Build the VM
+        run: ${{ matrix.build }}
 
       - uses: actions/setup-python@v5
         with:
@@ -54,10 +65,6 @@ jobs:
         if: runner.os == 'Windows'
         run: python -m pip install pywinpty
 
-      - name: Make the VM executable
-        if: runner.os != 'Windows'
-        run: chmod +x r3lin r3mac
-
       - name: Run term-test
         shell: bash
         run: |
@@ -65,7 +72,8 @@ jobs:
             --vm "${{ matrix.vm }}" \
             --script r3/term/term-test.r3 \
             --report term-test-report-${{ matrix.name }}.txt \
-            ${{ inputs.strict && '--strict' || '' }}
+            ${{ inputs.strict && '--strict' || '' }} \
+            ${{ github.event_name == 'workflow_dispatch' && inputs.keys == false && '--no-input' || '' }}
 
       - name: Upload report
         if: always()
