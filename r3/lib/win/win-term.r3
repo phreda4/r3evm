@@ -25,7 +25,7 @@
 |   WORD       wAttributes;16
 |   SMALL_RECT srWindow;16.16.16.16
 |   COORD      dwMaximumWindowSize;16.16
-:getterminfo | --
+::.getterminfo | --
     stdout 'eventBuffer GetConsoleScreenBufferInfo drop 
     'eventBuffer 10 + @
     dup 32 >> $ffff and over $ffff and - 1+ 'cols !
@@ -122,7 +122,7 @@
 	( |4 =? ( sizecalc ) 
 		getEvent 2 >? drop | collect no use event
 		) drop 
-	getterminfo
+	.getterminfo
 	sizeex ;
 
 ::inevt | -- type | check for event (no wait)
@@ -158,19 +158,28 @@
 | DISABLE_NEWLINE_AUTO_RETURN 0x0008
 | ENABLE_LVB_GRID_WORLDWIDE 0x0010
 
-::.enable-mouse
-::.disable-mouse
-	;
+::.enable-mouse | mouse events on (default after .reterm)
+	stdin $298 SetConsoleMode drop ;
+
+::.disable-mouse | mouse events off
+	stdin $288 SetConsoleMode drop ;
+
+::kbhit | -- n | input events waiting (any kind: key, mouse, size...)
+	stdin 'ne GetNumberOfConsoleInputEvents ne ;
 	
 |------- Cleanup -------
-::.free | -- | free console
-	stdin $7 SetConsoleMode drop 
-	stdout $3 SetConsoleMode drop 
+#omin 0 #omout 0 #omsaved 0
+
+::.free | -- | free console (original console modes restored)
+	omsaved 1? ( stdin omin SetConsoleMode drop stdout omout SetConsoleMode drop )
+	0? ( stdin $7 SetConsoleMode drop stdout $3 SetConsoleMode drop )
+	drop
 	stdin FlushConsoleInputBuffer
 	FreeConsole ;
 
 |------- Initialization -------
 ::.reterm  | Set console modes for ANSI/VT sequences and window events
+	omsaved 0? ( stdin 'omin GetConsoleMode drop stdout 'omout GetConsoleMode drop 1 'omsaved ! ) drop
 	stdin $298 SetConsoleMode drop | Enable WINDOW_INPUT
 	stdout $7 SetConsoleMode drop 
 	stdin FlushConsoleInputBuffer ;
@@ -187,6 +196,6 @@
     | Enable UTF-8 code page (65001)
     65001 SetConsoleOutputCP  | Output UTF-8
     65001 SetConsoleCP | Input UTF-8
-	getterminfo
+	.getterminfo
 	getrc 'prevrc ! 
 	;

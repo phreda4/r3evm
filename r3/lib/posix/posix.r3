@@ -48,6 +48,7 @@
 #sys-stat
 #sys-access
 #sys-setlocale
+#sys-cfmakeraw
 
 #sys-popen
 #sys-pclose
@@ -125,6 +126,7 @@
 ::libc-stat sys-stat sys2 ;
 ::libc-access sys-access sys2 ;
 ::libc-setlocale sys-setlocale sys2 ;
+::libc-cfmakeraw sys-cfmakeraw sys1 drop ;
 
 ::libc-popen sys-popen sys2 ;
 ::libc-pclose sys-pclose sys1 drop ;
@@ -209,6 +211,7 @@
 	dup "stat" getproc 'sys-stat !
 	dup "access" getproc 'sys-access !
 	dup "setlocale" getproc 'sys-setlocale !
+	dup "cfmakeraw" getproc 'sys-cfmakeraw !
 
 	dup "popen" getproc 'sys-popen !
 	dup "pclose" getproc 'sys-pclose !

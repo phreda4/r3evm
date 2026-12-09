@@ -51,79 +51,36 @@
 
 |------- Resize Detection -------
 #on-resize 0 | callback address
+#lastchk 0
 
-:.checksize | -- evt
+| the size is read at most every 100 ms (an ioctl per poll was too much)
+::.checksize | -- evt
 	on-resize 0? ( ; )
+	msec dup lastchk - 100 <? ( 3drop 0 ; ) drop 'lastchk !
 	.getterminfo
 	.getrc prevrc =? ( 2drop 0 ; ) 'prevrc !
-    ex 4 ; |#EVT_RESIZE 4
-	
+	ex 4 ;
+
 ::.onresize | 'callback -
     'on-resize ! ;
 
-|------- Keyboard Input -------
-#bufferin * 16
-
-:buffin | -- len
-	0 'bufferin 2dup ! 16 libc-read ;
-
-#tv 0 0
-#fds 0 0
-
-::kbhit
-	1 'fds 2dup ! 0 0 'tv libc-select ;
-
-::inkey | -- key | 0 if no key
-	kbhit 0? ( ; ) drop
-	buffin drop
-	bufferin ;
-
-|------- Event System (Windows-compatible) -------
-##evtmx ##evtmy
-##evtmb
-##evtmw
-::evtmxy evtmx evtmy ;
-
-|--- mode 1006 | SGR button 0,1,2 = left,middle,right -> evtmb bits 0,2,1 (as win-term)
-:btnmap | bits -- bits'
-	dup 1 and over 2 and 1 << or swap 4 and 1 >> or ;
-
-:dnbtn
-	$40 and? ( $1 and 2* 1- neg 'evtmw ! ; ) 
-	$20 and? ( $3 and 3 =? ( 0 'evtmb ! ) drop ; ) | motion: only hover clears
-	$3 and 1 swap << btnmap
-	evtmb or 'evtmb ! ;
-	
-:upbtn
-	$40 and? ( $1 and 2* 1- 'evtmw ! ; ) 
-	$3 and 1 swap << btnmap not
-	evtmb and 'evtmb ! ;
-	
-| Formato: ESC[<button;x;yM o m
-:check6 | -- button x y
-	0 'evtmw !
-	'bufferin 3 +
-    getnro swap 1+ | Skip ;
-    getnro 'evtmx ! 1+ | Skip ;
-    getnro 'evtmy ! 
-	c@ | m 6d M 4d
-	$20 nand? ( drop dnbtn ; ) 
-	drop upbtn ;
+|------- Keyboard Input and Events (shared with linux) -------
+^r3/lib/posix/term-input.r3
 
 ::inevt | -- type | 0 if no event
 	kbhit 0? ( drop .checksize ; ) drop
-	buffin 
-	6 >? ( drop 
+	nextunit 0? ( ; )
+	6 >? ( drop
 		bufferin $ffffff and
 		$3c5b1b =? ( drop check6 2 ; ) | #EVT_MOUSE 2
 		) drop
 	1 ; |#EVT_KEY 1
-	
+
 ::getevt | -- type | wait for event
-    ( inevt 0? drop 10 ms ) ;
+	( inevt 0? drop 10 ms ) ;
 
 ::evtkey | -- key
-    bufferin ;
+	bufferin ;
 
 #enable_sgr ( $1B $5B $3F $31 $30 $30 $36 $68 )
 #enable_1002 ( $1B $5B $3F $31 $30 $30 $33 $68 ) |>>3
@@ -132,7 +89,7 @@
 
 ::.enable-mouse
 	'enable_1002 8 type
-	'enable_sgr 8 type 
+	'enable_sgr 8 type
 	;
 
 ::.disable-mouse
@@ -144,8 +101,7 @@
 	.reterm
 	.getterminfo
 	.getrc 'prevrc ! 
-| Set locale to UTF-8
-	"en_US.UTF-8" "LC_ALL" libc-setlocale drop
-	"en_US.UTF-8" "LC_CTYPE" libc-setlocale drop
+| Set locale to UTF-8 (LC_ALL = 0 on macOS; the old call had the arguments swapped and did nothing)
+	0 "en_US.UTF-8" libc-setlocale drop
 	;
 	

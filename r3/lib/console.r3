@@ -113,7 +113,7 @@
 	$D800 >=? ( $DFFF <=? ( drop ; ) )	| fuera de rango
 	outbuf> utf8!+ endbuf <? ( 'outbuf> ! ; ) 'outbuf> ! .flush ;
 
-::.cr | -- ; add a new line (emits LF then CR)
+::.cr | -- ; add a new line (emits CR then LF)
 	$0a0d .wemit ;
 ::.sp | -- ; add a space
 	32 ..emit ;
@@ -290,9 +290,9 @@
 ::.fg32 | rgb -- ; set the foreground true color rrggbb
 	"38;2;" .[w
 :rgb.emit
-	dup $ff and .d .write $3b .emit			| ;
-	dup 8 >> $ff and .d .write $3b .emit	| ;
-	16 >> $ff and .d .write $6d .emit ;		| m
+	dup 16 >> $ff and .d .write $3b .emit	| r ;
+	dup 8 >> $ff and .d .write $3b .emit	| g ;
+	$ff and .d .write $6d .emit ;			| b m
 
 ::.bg32 | rgb -- ; set the background true color rrggbb
 	"48;2;" .[w 
