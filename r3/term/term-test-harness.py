@@ -28,6 +28,7 @@ class Term:
         self.q = queue.Queue()
         self.cols, self.rows = cols, rows
         self.exit_code = None
+        self.last_error = ''
         if IS_WIN:
             from winpty import PtyProcess
             self.p = PtyProcess.spawn(argv, dimensions=(rows, cols))
@@ -72,19 +73,29 @@ class Term:
         self.q.put(None)
 
     def write(self, b):
-        """b: bytes typed into the terminal"""
-        if IS_WIN:
-            self.p.write(b.decode('utf-8', 'replace'))   # ConPTY takes text (UTF-8)
-        else:
-            os.write(self.fd, b)
+        """b: bytes typed into the terminal. Returns False when the program is already gone."""
+        try:
+            if IS_WIN:
+                self.p.write(b.decode('utf-8', 'replace'))   # ConPTY takes text (UTF-8)
+            else:
+                os.write(self.fd, b)
+            return True
+        except Exception as e:       # EOFError('Pty is closed'), OSError ...
+            self.last_error = repr(e)
+            return False
 
     def resize(self, cols, rows):
         self.cols, self.rows = cols, rows
-        if IS_WIN:
-            self.p.setwinsize(rows, cols)
-        else:
-            self._fcntl.ioctl(self.fd, self._termios.TIOCSWINSZ,
-                              self._struct.pack('HHHH', rows, cols, 0, 0))
+        try:
+            if IS_WIN:
+                self.p.setwinsize(rows, cols)
+            else:
+                self._fcntl.ioctl(self.fd, self._termios.TIOCSWINSZ,
+                                  self._struct.pack('HHHH', rows, cols, 0, 0))
+            return True
+        except Exception as e:
+            self.last_error = repr(e)
+            return False
 
     def termios_flags(self):
         if IS_WIN:
@@ -146,12 +157,16 @@ def main():
     done = False
     started = False
     echo_watch = None          # (name, text_after_marker)
+    n_unsent = 0
+    crash = ''
+    answered, seen_res = set(), set()   # ConPTY repaints the screen: never answer or count a line twice
     plain_all = ''
 
     def hres(status, name, detail=''):
         harness_res.append((status, name, detail))
 
     try:
+      try:
         while time.time() - t0 < a.timeout:
             try:
                 d = t.q.get(timeout=0.2)
@@ -176,19 +191,32 @@ def main():
                 elif line.startswith('@@WAIT '):
                     parts = line.split()
                     name, action = parts[1], parts[2]
+                    if name in answered:
+                        continue
+                    answered.add(name)
                     time.sleep(0.15)
                     if action == 'SEND':
                         hexs = parts[3] if len(parts) > 3 else ''
                         data = bytes.fromhex(hexs)
                         if name == 'noecho':
                             echo_watch = (name, [])
-                        t.write(data)
+                        sent = t.write(data)
                     elif action == 'BURST':
-                        t.write(b'a\x1b[A\xc3\xa9' * int(parts[3]))
+                        sent = t.write(b'a\x1b[A\xc3\xa9' * int(parts[3]))
                     elif action == 'RESIZE':
-                        t.resize(int(parts[3]), int(parts[4]))
+                        sent = t.resize(int(parts[3]), int(parts[4]))
+                    else:
+                        sent = True
+                    if not sent:
+                        n_unsent += 1
+                        if n_unsent == 1:
+                            hres('FAIL', 'harness/send-' + name,
+                                 'could not send input, the program had already ended (%s)' % t.last_error)
                 elif line.startswith('RESULT '):
                     p = line.split(None, 3)
+                    if len(p) < 3 or p[2] in seen_res:
+                        continue
+                    seen_res.add(p[2])
                     results.append((p[1], p[2], p[3] if len(p) > 3 else ''))
                     if echo_watch is not None and p[2] == 'noecho':
                         seen = ''.join(echo_watch[1])
@@ -202,6 +230,9 @@ def main():
                     done = True
             if done:
                 break
+      except Exception as e:
+        import traceback
+        crash = traceback.format_exc()
     finally:
         if not done:
             t.kill()
@@ -261,8 +292,12 @@ def main():
         for r in allres:
             if r[0] == st:
                 lines.append('%-5s %-34s %s' % r)
-    if not done:
-        lines += ['', 'The program did not finish. Last output:', ''] + log[-25:]
+    if crash:
+        lines += ['', 'harness error:', ''] + crash.splitlines()
+    if n_unsent:
+        lines += ['', 'input could not be sent %d time(s): the program ended before the harness answered its @@WAIT markers' % n_unsent]
+    if not done or n_unsent:
+        lines += ['', 'Last output of the program:', ''] + log[-40:]
         if os.path.exists('error.log'):
             lines += ['', 'error.log (compile error):', ''] + open('error.log', errors='replace').read().splitlines()[:12]
     text = '\n'.join(lines) + '\n'
