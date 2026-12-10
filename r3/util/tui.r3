@@ -164,6 +164,12 @@ rflag $4 or 'rflag ! ;
 
 ::tuRefocus
 	-1 'idfa ! ;
+
+::tuFocus | -- n ; widget that has the focus (index in draw order)
+	idf ;
+
+::tuFocus! | n -- ; give the focus to widget n (index in draw order)
+	'idfh ! tuR! ;
 	
 ::tuif | -- flag
 	id 
@@ -314,6 +320,7 @@ rflag $4 or 'rflag ! ;
 	drop
 	kbBtn
 	fhome
+	tuif 1? ( .rev ) drop
 	fw swap calign here .write 
 	.reset 1 'fy +!
 	tuX? 0? ( 2drop ; ) drop ex ;
@@ -349,6 +356,10 @@ rflag $4 or 'rflag ! ;
 	cntlist >=? ( drop "" ; )
 	3 << indlist + @ ;
 	
+:clampoff | 'var h -- 'var h	; el offset no puede pasar de total-h (cambia al abrir/cerrar ramas)
+	cntlist over - 0 max
+	pick2 8 + dup @ rot min swap ! ;
+
 |---- CLICK
 :clicklist | 'var h e -- 'var h e
 	evtmy fy -
@@ -371,7 +382,6 @@ rflag $4 or 'rflag ! ;
 :cscroll | 'var h --
 	calccs -? ( 2drop ; ) 
 	fx fw + 1-  fy rot + .at
-	1+ 
 	'dnbk .rep ;
 	
 :chwheel | 'v h 
@@ -427,6 +437,7 @@ rflag $4 or 'rflag ! ;
 	fhome
 	mark makeindx
 	fh
+	clampoff
 	mouList
 	focList
 	0 ( over <? ilist 1+ ) drop
@@ -469,6 +480,7 @@ rflag $4 or 'rflag ! ;
 	fhome
 	makeindxn
 	fh
+	clampoff
 	mouList
 	focList
 	0 ( over <? ilistn 1+ ) drop
@@ -488,12 +500,16 @@ rflag $4 or 'rflag ! ;
 	( >>0 dup c@ 1? 
 		$1f and lvl >? drop ) ;
 
+:nextv | adr -- adr'		; salta (si hace falta) los hijos de una carpeta cerrada; adr' puede ser el final
+	dup c@ 0? ( drop ; )
+	$1f and getval 'lvl ! ;
+
 :maketree |
 	0 'lvl !
 	here dup 'indlist ! >a
-	( dup a!+ >>0
-		dup c@ 1? 
-		$1f and getval 'lvl !
+	( dup c@ 1? drop
+		dup a!+ >>0
+		nextv
 		) 2drop
 	a> dup here - 3 >> 'cntlist !
 	'here ! ;
@@ -506,11 +522,6 @@ rflag $4 or 'rflag ! ;
 		a@+ pick2 =? ( drop nip empty ; )
 		drop 1+ ) 2drop 
 	empty -1 ;
-
-:chsel | 'var n key delta -- 'var n key
-	pick3 dup @ rot + cntlist 2 - clamp0max swap ! | 'v n k nv (2 -) !!
-	pageadj
-	tuX! ;
 
 :kbclick	
 	pick2 @ 3 << indlist + @ 
@@ -554,6 +565,7 @@ rflag $4 or 'rflag ! ;
 	fhome
 	mark maketree
 	fh
+	clampoff
 	mouTree
 	focTree	| focus
 	0 ( over <? itree 1+ ) drop
@@ -654,6 +666,7 @@ rflag $4 or 'rflag ! ;
 	dup .bc
 	drop
 	fhome
+	tuif 1? ( .rev ) drop
 	over @ checkr .write .write 
 	.reset 1 'fy +!
 	tuif 0? ( 2drop ; ) drop
@@ -672,6 +685,7 @@ rflag $4 or 'rflag ! ;
 	dup .bc
 	drop
 	fhome
+	tuif 1? ( .rev ) drop
 	pick2 pick2 @ checkr .write .write 
 	.reset 1 'fy +!
 	tuif 0? ( 3drop ; ) drop
@@ -765,7 +779,7 @@ rflag $4 or 'rflag ! ;
 |--- tabla: def = ( w just ... 0 ) just 0 izq 1 cen 2 der 
 ::tcols | 'def --
 	dup 'tdef0 ! 'tdef ! ;
-::cell | "" -- ; el color es el activo
+::tcell | "" -- ; el color es el activo
 	tdef c@+ $ff and 0? ( 3drop ; )
 	swap c@+ $ff and swap 'tdef !
 	rot swap
@@ -775,7 +789,7 @@ rflag $4 or 'rflag ! ;
 ::row | "a|b|c" -- ; fila completa desde texto separado por |
 	mark here swap
 	( c@+ 1? $7c =? ( 0 nip ) ,c ) ,c 0 ,c drop
-	( dup c@ 1? drop dup cell >>0 ) 2drop
+	( dup c@ 1? drop dup tcell >>0 ) 2drop
 	fcr empty ;
 ::hdr | "a|b|c" --
 	fMu .Bold row .NBold fTx ;
@@ -807,9 +821,9 @@ rflag $4 or 'rflag ! ;
 	>r mark here swap
 	( c@+ 1? $7c =? ( 0 nip ) ,c ) ,c 0 ,c drop
 	( dup c@ 1? drop
-		r@ tbcol dup cell >>0 ) 2drop
+		r@ tbcol dup tcell >>0 ) 2drop
 	( tdef c@ $ff and 1? drop			| columnas sin dato
-		r@ tbcol "" cell ) drop
+		r@ tbcol "" tcell ) drop
 	fDi "│" .write r> drop fcr empty ;
 
 ::tbrow | "a|b|c" -- ; fila con recuadro

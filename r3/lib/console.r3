@@ -4,6 +4,8 @@
 |LIN| ^r3/lib/posix/lin-term.r3
 |WIN| ^r3/lib/win/win-term.r3
 |MAC| ^r3/lib/mac/mac-term.r3
+|HAI| ^r3/lib/posix/hai-term.r3
+
 ^r3/lib/mem.r3
 ^r3/lib/parse.r3
 
@@ -113,7 +115,7 @@
 	$D800 >=? ( $DFFF <=? ( drop ; ) )	| fuera de rango
 	outbuf> utf8!+ endbuf <? ( 'outbuf> ! ; ) 'outbuf> ! .flush ;
 
-::.cr | -- ; add a new line (emits CR then LF)
+::.cr | -- ; add a new line (emits LF then CR)
 	$0a0d .wemit ;
 ::.sp | -- ; add a space
 	32 ..emit ;
@@ -290,9 +292,9 @@
 ::.fg32 | rgb -- ; set the foreground true color rrggbb
 	"38;2;" .[w
 :rgb.emit
-	dup 16 >> $ff and .d .write $3b .emit	| r ;
-	dup 8 >> $ff and .d .write $3b .emit	| g ;
-	$ff and .d .write $6d .emit ;			| b m
+	dup $ff and .d .write $3b .emit			| ;
+	dup 8 >> $ff and .d .write $3b .emit	| ;
+	16 >> $ff and .d .write $6d .emit ;		| m
 
 ::.bg32 | rgb -- ; set the background true color rrggbb
 	"48;2;" .[w 
@@ -393,6 +395,7 @@
 |LIN|	"./r3lin "
 |MAC|	"./r3mac "	
 |RPI|	"./r3rpi "	
+|HAI|	"./r3hai "
 	,s swap 34 ,c ,s 34 ,c 0 ,c 
 	dup sys 'here ! ;
 	

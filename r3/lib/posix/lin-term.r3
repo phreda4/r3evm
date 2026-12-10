@@ -21,15 +21,24 @@
 |#define OFF_LINE   16  // 1 byte
 |#define OFF_CC     17  // 32 bytes
 |------- Initialization -------
-| raw mode with cfmakeraw (as mac-term): no echo, no line mode, no ISIG, no OPOST ...
-| struct termios (linux): c_cc starts at byte 17, c_cc[VTIME=5] c_cc[VMIN=6]
 ::.reterm | --
 	sterm 0? ( 0 'sterm libc-tcgetattr ) drop
-	0 here libc-tcgetattr
-	here libc-cfmakeraw
-	0 here 23 + c!		| c_cc[VMIN] = 0
-	1 here 22 + c!		| c_cc[VTIME] = 1 (0.1 s)
-	0 0 here libc-tcsetattr
+	'sterm >a here >b |'stermc >b
+	da@+ $FFFFFACD and db!+	| set32(raw, OFF_IFLAG, get32(raw, OFF_IFLAG) & 0xFFFFFACD);
+    da@+ $FFFFFFFE and db!+	| set32(raw, OFF_OFLAG, get32(raw, OFF_OFLAG) & 0xFFFFFFFE);
+    da@+ $30 or db!+		| set32(raw, OFF_CFLAG, get32(raw, OFF_CFLAG) | 0x30);
+	da@+ $FFFF7FF4 and db!+	| set32(raw, OFF_LFLAG, get32(raw, OFF_LFLAG) & 0xFFFF7FF4);	
+|	ca@ cb!+ | line
+|	a@+ b!+ a@+ b!+ a@+ b!+ a@ b!
+
+	ca@+ cb!+ | line
+	b> a> 43 cmove | c_cc[32] + padding + c_ispeed + c_ospeed	
+    
+    here 17 + >b | cc[32]
+    $7f b> 2 + c!
+    1 b> 5 + c!
+    0 b> 6 + c!
+	0 0 here libc-tcsetattr 
 	;
 
 #showc ( $1B $5B $3f $32 $35 $68 )
@@ -52,36 +61,79 @@
 
 |------- Resize Detection -------
 #on-resize 0 | callback address
-#lastchk 0
 
-| the size is read at most every 100 ms (an ioctl per poll was too much)
-::.checksize | -- evt
+:.checksize | -- evt
 	on-resize 0? ( ; )
-	msec dup lastchk - 100 <? ( 3drop 0 ; ) drop 'lastchk !
 	.getterminfo
 	.getrc prevrc =? ( 2drop 0 ; ) 'prevrc !
-	ex 4 ;
-
+    ex 4 ; |#EVT_RESIZE 4
+	
 ::.onresize | 'callback -
     'on-resize ! ;
 
-|------- Keyboard Input and Events (shared with mac) -------
-^r3/lib/posix/term-input.r3
+|------- Keyboard Input -------
+#bufferin * 16
+
+:buffin | -- len
+	0 'bufferin 2dup ! 16 libc-read ;
+
+#tv 0 0
+#fds 0 0
+
+::kbhit
+	1 'fds 2dup ! 0 0 'tv libc-select ;
+
+::inkey | -- key | 0 if no key
+	kbhit 0? ( ; ) drop
+	buffin drop
+	bufferin ;
+
+|------- Event System (Windows-compatible) -------
+##evtmx ##evtmy
+##evtmb
+##evtmw
+::evtmxy evtmx evtmy ;
+
+|--- mode 1006 | SGR button 0,1,2 = left,middle,right -> evtmb bits 0,2,1 (as win-term)
+:btnmap | bits -- bits'
+	dup 1 and over 2 and 1 << or swap 4 and 1 >> or ;
+
+:dnbtn
+ 	$40 and? ( $1 and 2* 1- neg 'evtmw ! ; ) 
+	$20 and? ( $3 and 3 =? ( 0 'evtmb ! ) drop ; ) | motion: only hover clears
+	$3 and 1 swap << btnmap
+ 	evtmb or 'evtmb ! ;
+ 	
+:upbtn
+ 	$40 and? ( $1 and 2* 1- 'evtmw ! ; ) 
+	$3 and 1 swap << btnmap not
+ 	evtmb and 'evtmb ! ;
+		
+| Formato: ESC[<button;x;yM o m
+:check6 | -- button x y
+	0 'evtmw !
+	'bufferin 3 +
+    getnro swap 1+ | Skip ;
+    getnro 'evtmx ! 1+ | Skip ;
+    getnro 'evtmy ! 
+	c@ | m 6d M 4d
+	$20 nand? ( drop dnbtn ; ) 
+	drop upbtn ;
 
 ::inevt | -- type | 0 if no event
 	kbhit 0? ( drop .checksize ; ) drop
-	nextunit 0? ( ; )
-	6 >? ( drop
+	buffin 
+	6 >? ( drop 
 		bufferin $ffffff and
 		$3c5b1b =? ( drop check6 2 ; ) | #EVT_MOUSE 2
 		) drop
 	1 ; |#EVT_KEY 1
-
+	
 ::getevt | -- type | wait for event
-	( inevt 0? drop 10 ms ) ;
+    ( inevt 0? drop 10 ms ) ;
 
 ::evtkey | -- key
-	bufferin ;
+    bufferin ;
 
 #enable_sgr ( $1B $5B $3F $31 $30 $30 $36 $68 )
 #enable_1002 ( $1B $5B $3F $31 $30 $30 $33 $68 ) |>>3
@@ -90,7 +142,7 @@
 
 ::.enable-mouse
 	'enable_1002 8 type
-	'enable_sgr 8 type
+	'enable_sgr 8 type 
 	;
 
 ::.disable-mouse
@@ -102,7 +154,8 @@
 	.reterm
 	.getterminfo
 	.getrc 'prevrc ! 
-| Set locale to UTF-8 (LC_ALL = 6; C.UTF-8 is on every glibc/musl, en_US.UTF-8 may not exist)
-	6 "C.UTF-8" libc-setlocale 0? ( drop 6 "en_US.UTF-8" libc-setlocale ) drop
+| Set locale to UTF-8
+	"en_US.UTF-8" "LC_ALL" libc-setlocale drop
+	"en_US.UTF-8" "LC_CTYPE" libc-setlocale drop
 	;
 	

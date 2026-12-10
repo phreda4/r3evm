@@ -74,6 +74,7 @@
 
 :resize? | --
 |LIN|	.getterminfo
+|HAI|	.getterminfo
 	cols 400 min 20 max 
 	rows 120 min 10 max 
 	SH =? ( swap SW =? ( 2drop ; ) swap )
@@ -82,7 +83,7 @@
 
 | ---- helpers ----
 :clrbufs | --
-	'zbuf 0 SW SH * 2 << cfill
+	'zbuf 0 SW SH * dfill
 	'cbuf 32 SW SH * cfill
 	'kbuf 0 SW SH * cfill ;
 

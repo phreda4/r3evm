@@ -1,35 +1,36 @@
-| r3opt1 - optimizing emission layer for r3comp
+| r3opt1 - emission layer for r3comp
 | PHREDA 2026
 |---------------------------------------------------------------
-| STAGE 1: stack pointer folding + peephole
+| stack pointer folding
 |
 | the code of each base word is written for a canonical stack ( [rbp] = NOS,
 | rax = TOS ) and moves rbp every time. This layer keeps the movements of rbp
 | as a pending displacement (rbd) and fixes the offsets of the next [rbp+k]:
 |
-|   DROP DUP    mov rax,[rbp] sub rbp,8 add rbp,8 mov [rbp],rax
-|               ->  mov rax,[rbp] , mov [rbp],rax (removed, the same value)
+|   sub rbp,8 , add rbp,16 , mov rax,[rbp]   ->  mov rax,[rbp+8] , and later  add rbp,8
 |   2DROP DROP  one single  sub rbp,24  (when it is needed)
 |
 | rbp is made real (canonical) before: call word, ret, jmp, jcc, labels
 | ( before jcc with lea, the flags must live )
 | calls to the system ( call rax , acall , cinvoke64 ) do not touch rbp
 |
-| 1 line of text for each instruction, see ##optlevel
+| 1 line of text for each instruction
+|
+| peephole window ( the lines are written when the next one is known ):
+|   call wN , ret                 ->  jmp wN                  tail call
+|   call rcx , @@: , ret          ->  jmp rcx , @@: , ret     tail EX ( 0 goes to the ret )
+|   jcc A , jmp B , A:            ->  jncc B , A:
+|   after jmp / ret until the next label: dead code, not written
 |---------------------------------------------------------------
 ^r3/lib/mem.r3
 ^r3/lib/str.r3
 ^r3/lib/parse.r3
 
-##optlevel 2		| 0 = text as it is , 1 = rbp folding + peephole , 2 = virtual stack
 ##nins 0			| instructions received
 ##nout 0			| instructions written
 
 #rbd 0				| pending displacement: real rbp + rbd = logical rbp
-#hld 0				| 1 if there is an instruction on hold
-#held * 256			| instruction on hold ( last one, to look for pairs )
 #ibuf * 256			| rewritten instruction
-#tmp * 256
 #lbuf * 256			| text of the instruction in construction
 #hsv				| here saved
 
@@ -94,78 +95,116 @@
 
 |---------------------------------------------------------------
 | pending displacement
-:holdout | --
-	hld 0? ( drop ; ) drop
-	'held emit1 0 'hld ! ;
-
 :flushadd | --
-	holdout rbd 0? ( drop ; )
+	rbd 0? ( drop ; )
 	+? ( o.tab "add rbp," ,s ,d o.nl 0 'rbd ! ; )
 	neg o.tab "sub rbp," ,s ,d o.nl 0 'rbd ! ;
 
 :flushlea | --
-	holdout rbd 0? ( drop ; )
+	rbd 0? ( drop ; )
 	+? ( o.tab "lea rbp,[rbp+" ,s ,d "]" ,s o.nl 0 'rbd ! ; )
 	neg o.tab "lea rbp,[rbp-" ,s ,d "]" ,s o.nl 0 'rbd ! ;
 
 |---------------------------------------------------------------
-| peephole: pair held + new
-|   mov rax,[X] , mov [X],rax   ->  the second is not needed
-|   mov [X],rax , mov rax,[X]   ->  the second is not needed
-:held? | "start" -- f
-	'held swap =pre nip ;
-
-:r1 | t -- t f
-	'tmp >b "mov " bput 'held 8 + bput ",rax" bput 0 cb!+
-	dup 'tmp cmpstr 0? ( drop 1 ; ) drop 0 ;
-
-:r2 | t -- t f
-	'held ",rax" =pos nip 0? ( ; ) drop
-	'tmp >b "mov rax," bput 'held 4 + bput -4 b+ 0 cb!
-	dup 'tmp cmpstr 0? ( drop 1 ; ) drop 0 ;
-
-:redundant? | t -- t f
-	hld 0? ( ; ) drop
-	"mov rax,[" held? 1? ( drop r1 ; ) drop
-	"mov [" held? 1? ( drop r2 ; ) drop
-	0 ;
-
-:hold | t --
-	redundant? 1? ( 2drop ; ) drop
-	holdout
-	'held >b bput 0 cb!+
-	1 'hld ! ;
-
+| PEEPHOLE : pending lines
+|   pk  0 none  1 call wN  2 jcc  3 jcc,jmp  4 call rcx  5 call rcx,@@:
+|   rbp must be canonical ( rbd = 0 ) to join the lines
 |---------------------------------------------------------------
-| 0 normal  1 canonical rbp  2 canonical rbp (jcc, keep the flags)
-:bound | t -- t k
-	"call w" =pre 1? ( drop 1 ; ) drop
-	"call rcx" =pre 1? ( drop 1 ; ) drop
-	"ret" =pre 1? ( drop 1 ; ) drop
-	"jmp " =pre 1? ( drop 1 ; ) drop
-	":" =pos 1? ( drop 1 ; ) drop
-	dup c@ $6a =? ( drop 2 ; ) drop
-	0 ;
+#pend * 256		| first pending line
+#pend2 * 256	| second pending line
+#pk 0
+#dead 0			| 1 = unreachable code ( after jmp / ret ) until the next label
+#tmpl * 256
 
-:ins2 | t k --
-	1 =? ( drop flushadd emit1 ; )
-	2 =? ( drop flushlea emit1 ; )
-	drop hold ;
+:pflush | -- ; the pending lines go to the output as they are
+	pk 0? ( drop ; )
+	'pend emit1
+	3 =? ( 'pend2 emit1 ) 5 =? ( 'pend2 emit1 ) drop
+	0 'pk ! ;
+
+:emitjmp | -- ; the pending call becomes jmp
+	o.tab "jmp " ,s 'pend 5 + ,s o.nl
+	1 'nout +! 0 'pk ! ;
+
+| jcc -> inverse jcc
+#jlist "jz" "jnz" "jnz" "jz" "jge" "jl" "jl" "jge" "jg" "jle" "jle" "jg"
+"je" "jne" "jne" "je" "js" "jns" "jns" "js" "ja" "jbe" ( 0 )
+
+:jinv | "jcc ..." -- "jncc"/0
+	'jlist ( dup c@ 1?
+		drop over over =s 1? ( drop nip >>0 ; ) drop
+		>>0 >>0 )
+	3drop 0 ;
+
+:tgt1 'pend 32 findchar 1+ ;		| target of the pending jcc
+:tgt2 'pend2 4 + ;					| target of the pending jmp
+
+:labmatch | "label:" "target" -- f
+	swap 'tmpl strcpy
+	'tmpl count + 1- 0 swap c!
+	'tmpl swap =s ;
+
+:cclose | "label:" -- ; the label comes after  jcc A , jmp B
+	'pend jinv 0? ( drop pflush flushadd emitl ; )
+	over tgt1 labmatch 0? ( 2drop pflush flushadd emitl ; ) drop
+	o.tab ,s " " ,s tgt2 ,s o.nl
+	1 'nout +! 0 'pk !
+	emitl ;
+
+|--- each kind of instruction
+:i.ret | t --
+	pk 1 =? ( rbd 0? ( 3drop emitjmp 1 'dead ! ; ) drop ) drop
+	pk 5 =? ( rbd 0? ( 2drop emitjmp 'pend2 emit1 emit1 1 'dead ! ; ) drop ) drop
+	pflush flushadd emit1 1 'dead ! ;
+
+:i.call | t --
+	pflush flushadd 'pend strcpy 1 'pk ! ;
+
+:i.callx | t --
+	pflush flushadd 'pend strcpy 4 'pk ! ;
+
+:i.jcc | t -- ; flags must live, lea
+	pflush flushlea 'pend strcpy 2 'pk ! ;
+
+:i.jmpl | t -- ; jmp to a local label
+	pk 2 =? ( rbd 0? ( 2drop 'pend2 strcpy 3 'pk ! 1 'dead ! ; ) drop ) drop
+	pflush flushadd emit1 1 'dead ! ;
+
+:i.jmp | t --
+	pflush flushadd emit1 1 'dead ! ;
+
+:i.lab | t -- ; label of the code ( @@: )
+	pk 4 =? ( drop 'pend2 strcpy 5 'pk ! ; ) drop
+	pflush flushadd emit1 ;
+
+:dispatch | t --
+	"ret" =pre 1? ( drop i.ret ; ) drop
+	"call w" =pre 1? ( drop i.call ; ) drop
+	"call rcx" =pre 1? ( drop i.callx ; ) drop
+	"jmp l_" =pre 1? ( drop i.jmpl ; ) drop
+	"jmp " =pre 1? ( drop i.jmp ; ) drop
+	":" =pos 1? ( drop i.lab ; ) drop
+	dup c@ $6a =? ( drop i.jcc ; ) drop
+	pflush emit1 ;
 
 |---------------------------------------------------------------
 ::opt.ins | "instr" --
 	1 'nins +!
-	optlevel 0? ( drop emit1 ; ) drop
+	dead 1? ( 2drop ; ) drop
 	"add rbp," =pre 1? ( drop 8 + parsemul 'rbd +! ; ) drop
 	"sub rbp," =pre 1? ( drop 8 + parsemul neg 'rbd +! ; ) drop
-	rewrite bound ins2 ;
+	rewrite dispatch ;
 
 ::opt.label | "label:" --
-	optlevel 0? ( drop emitl ; ) drop
-	flushadd emitl ;
+	0 'dead !
+	pk 3 =? ( drop cclose ; ) drop
+	pflush flushadd emitl ;
 
 ::opt.reset | --
-	0 'rbd ! 0 'hld ! 0 'nins ! 0 'nout ! ;
+	0 'rbd ! 0 'nins ! 0 'nout ! 0 'pk ! 0 'dead ! ;
 
 ::opt.end | --
-	flushadd ;
+	pflush flushadd ;
+
+::opt.flush | -- ; writes the pending lines ( before a comment )
+	pflush flushadd ;

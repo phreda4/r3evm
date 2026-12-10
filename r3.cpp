@@ -5,8 +5,6 @@
 //  with cell size of 64 bits, 
 //
 
-//#define __linux__
-
 //#define DEBUG
 
 #include <stdio.h>

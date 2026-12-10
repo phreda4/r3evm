@@ -2,34 +2,16 @@
 | the code is the one selected in main.r3 (mem/menu.mem)
 | PHREDA 2026
 |
-| options are saved in mem/build.mem ( target, inlinelenmax, inlinebudget, fmtunroll ) for r3plain.r3
+| options (buildopt.r3) are saved in mem/build.mem for r3plain.r3
 
 ^r3/util/tui.r3
 ^r3/d4/r3token.r3
+^r3/d4/buildopt.r3
 
 #bfile * 1024		| source file
 #msg * 128			| last message
 
-|---- options (keep together, saved as 2 qwords in mem/build.mem)
-#target 0			| 0 WIN, 1 LIN, 2 MAC, 3 RPI (osgen)
-#inline 7			| max tokens of a word to inline (0 = no inline)
-#budget 2			| growth allowed when inlining a word with several calls (x inline)
-#unroll 0			| 1 = unroll format strings of ,print / sprint
-
-#optbuf * 128
 #osn "WIN" "LIN" "MAC" "RPI"
-
-:saveopts
-	'target 32 "mem/build.mem" save ;
-
-:loadopts
-	'optbuf "mem/build.mem" load 'optbuf -
-	16 <? ( drop ; )
-	'optbuf @ $3 and 'target !
-	'optbuf 8 + @ 0 max 99 min 'inline !
-	32 <? ( drop ; ) drop
-	'optbuf 16 + @ 1 max 16 min 'budget !
-	'optbuf 24 + @ 1 and 'unroll ! ;
 
 |---- info of the loaded code
 #ncode #ndata #nrec #nanon #nshort
@@ -41,13 +23,13 @@
 	$20 and? ( 1 'nrec +! )
 	$40 and? ( 1 'nanon +! )
 	drop
-	inline <=? ( inline 1? ( 1 'nshort +! ) drop )
+	bo.inline <=? ( bo.inline 1? ( 1 'nshort +! ) drop )
 	drop 1 'ncode +! ;
 
 :calcstats
 	0 'ncode ! 0 'ndata ! 0 'nrec ! 0 'nanon ! 0 'nshort !
 	0 ( cntdef <? dup statword 1+ ) drop
-	inline 'lastinl ! ;
+	bo.inline 'lastinl ! ;
 
 |---- includes: inc table = 'name | first definition (32<<) + source offset
 :incfirst | e -- n ; first definition of the file
@@ -129,13 +111,13 @@
 	.reterm .alsb .flush tuR! ;
 
 :genplain
-	saveopts
-	"r3/d4/gen/plain.r3" delete
+	bo.save
+	"mem/plain.r3" delete
 	.masb .reset .cls .flush
 	"r3/d4/r3plain.r3" r3run ;
 
 :plainok? | -- 0/1
-	"r3/d4/gen/plain.r3" filexist ;
+	"mem/plain.r3" filexist ;
 
 :doplain
 	error 1? ( drop ; ) drop
@@ -144,12 +126,12 @@
 	plainok? 0? ( drop "plain.r3 FAILED" 'msg strcpy ; ) drop
 	"plain.r3 generated" 'msg strcpy
 	'msg .println
-	"press any key to continue..." .println
-	waitkey
+|	"press any key to continue..." .println
+|	waitkey
+	"mem/plain.r3" r3run
 	backtui ;
 
 :docompile
-	target 1? ( drop "Compile: only the WIN target for now" 'msg strcpy ; ) drop
 	error 1? ( drop ; ) drop
 	genplain
 	plainok? 0? ( drop
@@ -159,6 +141,46 @@
 	"r3/d4/r3comp.r3" r3run
 	"compile done" 'msg strcpy
 	backtui ;
+
+:docompile2
+	error 1? ( drop ; ) drop
+	genplain
+	plainok? 0? ( drop
+		.reterm .cr "plain.r3 FAILED - press any key..." .println waitkey
+		"plain.r3 FAILED" 'msg strcpy
+		backtui ; ) drop
+	"r3/d4/r3comp4.r3" r3run
+	"compile done" 'msg strcpy
+	backtui ;
+
+|---- focus by panel: Tab / Shift+Tab change panel, up / down move inside the first four
+|     widgets of each panel, in draw order: Target 0-3, Inline 4-8, Budget 9-12, Build 13-14, Files 15, Definitions 16
+#pstart 0 4 9 13 15 16 17
+
+:pstart@ | n -- id
+	3 << 'pstart + @ ;
+
+:npanels | -- n		; Files and Definitions are not drawn when the code has an error
+	error 1? ( drop 4 ; ) drop 6 ;
+
+:curpanel | -- n
+	0 ( dup 1+ pstart@ tuFocus <=? drop 1+ ) drop ;
+
+:gopanel | n --
+	pstart@ tuFocus! ;
+
+:ptab | dir --
+	curpanel +
+	-? ( drop npanels 1- gopanel ; )
+	npanels >=? ( drop 0 gopanel ; )
+	gopanel ;
+
+:pstep | dir --
+	curpanel 4 >=? ( 2drop ; )
+	dup pstart@ swap 1+ pstart@ rot tuFocus +
+	pick2 <? ( drop 1- nip tuFocus! ; )
+	over >=? ( 2drop tuFocus! ; )
+	nip nip tuFocus! ;
 
 |---- screen
 :lbl | "" --
@@ -176,10 +198,10 @@
 	"Source" pan
 	'bfile .write fcr
 	error 1? ( drop errinfo ; ) drop
-	"target " lbl 'osn target n>>0 .write
-	"   inline <= " lbl inline "%d tokens" .print
-	"   budget x" lbl budget "%d" .print
-	unroll 1? ( "   unroll formats" lbl ) drop fcr
+	"target " lbl 'osn bo.target n>>0 .write
+	"   inline <= " lbl bo.inline "%d tokens" .print
+	"   budget x" lbl bo.budget "%d" .print
+	bo.unroll 1? ( "   unroll formats" lbl ) drop fcr
 	"files " lbl cntinc "%d" .print
 	"   code " lbl ncode "%d" .print
 	"   data " lbl ndata "%d" .print fcr
@@ -195,33 +217,34 @@
 :panelTarget
 	.wborde tuWin $1 " Target " .wtitle
 	1 1 flpad
-	0 'target "Windows (WIN)" tuRadio
-	1 'target "Linux   (LIN)" tuRadio
-	2 'target "Mac     (MAC)" tuRadio
-	3 'target "RPi     (RPI)" tuRadio ;
+	0 'bo.target "Windows (WIN)" tuRadio
+	1 'bo.target "Linux   (LIN)" tuRadio
+	2 'bo.target "Mac     (MAC)" tuRadio
+	3 'bo.target "RPi     (RPI)" tuRadio ;
 
 :panelInline
 	.wborde tuWin $1 " Inline " .wtitle
 	1 1 flpad
-	0 'inline "0   none" tuRadio
-	4 'inline "4   low" tuRadio
-	7 'inline "7   normal" tuRadio
-	12 'inline "12  high" tuRadio
-	20 'inline "20  max" tuRadio ;
+	0 'bo.inline "0   none" tuRadio
+	4 'bo.inline "4   low" tuRadio
+	7 'bo.inline "7   normal" tuRadio
+	12 'bo.inline "12  high" tuRadio
+	20 'bo.inline "20  max" tuRadio ;
 
 :panelBudget
 	.wborde tuWin $1 " Inline budget " .wtitle
 	1 1 flpad
-	1 'budget "1   tight" tuRadio
-	2 'budget "2   normal" tuRadio
-	4 'budget "4   loose" tuRadio
-	'unroll "unroll formats" tuCheck ;
+	1 'bo.budget "1   tight" tuRadio
+	2 'bo.budget "2   normal" tuRadio
+	4 'bo.budget "4   loose" tuRadio
+	'bo.unroll "unroll formats" tuCheck ;
 
 :panelActions
 	.wborde tuWin $1 " Build " .wtitle
 	1 1 flpad
-	'docompile "Compile        F2" tuBtn
-	'doplain "Plain          F3" tuBtn
+	'doplain    "Plain          F2" tuBtn
+	'docompile  "Compile        F3" tuBtn
+	'docompile2 "Compile2       F4" tuBtn
 	;
 	
 :panelIncs
@@ -244,20 +267,25 @@
 
 :foot
 	fhome bg3
-	fPr " F2" .write fTx " Compile " .write
-	fPr "F3" .write fTx " Plain " .write
+	fPr " TAB" .write fTx " Panel " .write
+	fPr "F2" .write fTx " Plain " .write
+	fPr "F3" .write fTx " Compile " .write
+	fPr "F4" .write fTx " Compile2 " .write
 	fPr "ESC" .write fTx " Exit " .write
 	fMu 'msg .write .eline ;
 
 
 :keys
 	uikey
-	[f2] =? ( docompile )
-	[f3] =? ( doplain )
+	[tab] =? ( 1 ptab ) [shift+tab] =? ( -1 ptab )
+	[dn] =? ( 1 pstep ) [up] =? ( -1 pstep )
+	[f2] =? ( doplain )
+	[f3] =? ( docompile )
+	[f4] =? ( docompile2 )
 	[esc] =? ( tuiexit )
 	drop
-	target osgen <>? ( 'osgen ! reload tuR! ; ) drop
-	inline lastinl <>? ( calcstats tuR! ) drop ;
+	bo.target osgen <>? ( 'osgen ! reload tuR! ; ) drop
+	bo.inline lastinl <>? ( calcstats tuR! ) drop ;
 
 :screen
 	.reset bg0 fTx .cls
@@ -282,11 +310,11 @@
 |-----------------------------------
 :
 	'bfile "mem/menu.mem" load drop
-	osgen 'target !
-	loadopts
-	target 'osgen !
+	osgen 'bo.target !
+	bo.load
+	bo.target 'osgen !
 	mark
 	loadinfo
 	.alsb
 	'screen onTui
-	saveopts ;
+	bo.save ;

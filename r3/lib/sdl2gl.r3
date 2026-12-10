@@ -1,7 +1,7 @@
 | OpenGL Interface for r3forth via SDL2
 | PHREDA 2024-2026
 ^r3/lib/sdl2.r3
-^r3/lib/sdl2gl-constv.r3
+^r3/lib/sdl2gl-const.r3
 
 #SDL_context
 
@@ -45,6 +45,7 @@
 #sys-glCreateVertexArrays
 #sys-glCreateBuffers
 #sys-glNamedBufferStorage
+#sys-glNamedBufferSubData
 #sys-glVertexArrayVertexBuffer
 #sys-glVertexArrayElementBuffer
 #sys-glEnableVertexArrayAttrib
@@ -77,88 +78,6 @@
 #sys-glDeleteFramebuffers
 #sys-glGenerateMipmap
 #sys-glClipControl
-
-|------------------------UI
-#id	#idh #ida 	| now hot active
-#idf #idfh #idfa | focus
-
-##uistate
-##keymd	
-
-##wix ##wiy ##wiw ##wih
-
-::immBox | x y w h --
-	'wih ! 'wiw ! 'wiy ! 'wix ! ;	
-	
-::immFull | --
-	0 0 sw sh immBox ;
-
-::immIni
-	immFull
-	idfh -? ( id nip ) id >? ( 0 nip ) dup 'idf ! 'idfh !
-	idh 'ida ! -1 'id ! 
-	sdlkey
-	<shift> =? ( keymd 1 or 'keymd ! ) 
-	>shift< =? ( keymd 1 nand 'keymd ! ) 
-	drop ;
-	
-:immIn? | -- 0/-1
-	sdlx wix - $ffff and wiw >? ( drop 0 ; ) drop
-	sdly wiy - $ffff and wih >? ( drop 0 ; ) drop 
-	-1 ;
-	
-::immMouse | -- state
-	1 'id +! 
-	ida -? ( drop 			| no active
-		immIn? 0? ( ; ) drop		| out->0
-		sdlb 0? ( drop 1 ; ) drop	| over->1
-		id dup 'idh ! 'idfh ! 2 ; )	| in->2(prev)
-	id <>? ( drop 0 ; ) 	|	 active no this->0
-	drop
-	immIn? 0? ( drop
-		sdlb 1? ( drop 4 ; ) drop	| active out->4
-		-1 'idh ! 5 ; ) drop		| out up->5
-	sdlb 1? ( drop 3 ; ) drop 		| active->3
-	-1 'idh ! 6 ; 					| click->6		
-
-| 0 - No
-| 1 - Start focus
-| 2 - In focus
-:stFocus | -- flag
-	id 
-	idf <>? ( drop 0 ; )
-	idfa <>? ( 'idfa ! $10 ; ) | in 
-	drop $20 ; | stay
-
-::uiRefocus	-1 'idfa ! ;
-::uiFocus>> 1 'idfh +! ; | cambia id y luego wid
-::uiFocus<< -1 'idfh +! ;
-
-::tabfocus
-	keymd 1 and? ( drop uiFocus<< ; ) drop uiFocus>> ;
-
-::immZone | -- ; Interaction is cx,cy,cw,th
-	immMouse stFocus or 'uistate ! ;
-
-::uiEx?		uistate $100 and ;
-::uiEx!		uistate $100 or 'uistate ! ;
-
-| 0 = none
-| 1 = over
-| 2 = in (btn dwn)
-| 3 = active
-| 4 = active(outside)
-| 5 = out
-| 6 = click (btn up)
-
-::uiOvr		uiState $f and 1 <>? ( 2drop ; ) drop ex ;  | 'v --
-::uiDwn		uiState $f and 2 <>? ( 2drop ; ) drop ex ; | 'v --
-::uiSel		uiState $f and 3 <>? ( 2drop ; ) drop ex ;  | 'v -- 
-::uiUp		uiState $f and 5 <>? ( 2drop ; ) drop ex ;  | 'v --
-::uiClk		uiState $f and 6 <>? ( 2drop ; ) drop ex ; | 'v --
-
-::uiFocusIn uiState $10 nand? ( 2drop ; ) drop ex ;
-::uiFocus 	uiState $20 nand? ( 2drop ; ) drop ex ;
 
 | --- API Wrappers ---
 ::glClearBufferfv sys-glClearBufferfv sys3 drop ;
@@ -281,13 +200,14 @@
 ::glCreateFramebuffers sys-glCreateFramebuffers sys2 drop ;
 ::glCreateTextures sys-glCreateTextures sys3 drop ;
 ::glTextureStorage2D sys-glTextureStorage2D sys5 drop ;
-::glTextureParameteri sys-glTextureParameteri sys4 drop ;
+::glTextureParameteri sys-glTextureParameteri sys3 drop ;	| texture pname param --
 ::glNamedFramebufferTexture sys-glNamedFramebufferTexture sys4 drop ;
 ::glCheckNamedFramebufferStatus sys-glCheckNamedFramebufferStatus sys2 ;
 ::glNamedFramebufferDrawBuffers sys-glNamedFramebufferDrawBuffers sys3 drop ;
 ::glCreateVertexArrays sys-glCreateVertexArrays sys2 drop ;
 ::glCreateBuffers sys-glCreateBuffers sys2 drop ;
 ::glNamedBufferStorage sys-glNamedBufferStorage sys5 drop ;
+::glNamedBufferSubData sys-glNamedBufferSubData sys4 drop ;	| buffer offset size data --
 ::glVertexArrayVertexBuffer sys-glVertexArrayVertexBuffer sys5 drop ;
 ::glVertexArrayElementBuffer sys-glVertexArrayElementBuffer sys2 drop ;
 ::glEnableVertexArrayAttrib sys-glEnableVertexArrayAttrib sys2 drop ;
@@ -443,6 +363,7 @@
     "glCreateVertexArrays" SDL_GL_GetProcAddress 'sys-glCreateVertexArrays !
     "glCreateBuffers" SDL_GL_GetProcAddress 'sys-glCreateBuffers !
     "glNamedBufferStorage" SDL_GL_GetProcAddress 'sys-glNamedBufferStorage !
+    "glNamedBufferSubData" SDL_GL_GetProcAddress 'sys-glNamedBufferSubData !
     "glVertexArrayVertexBuffer" SDL_GL_GetProcAddress 'sys-glVertexArrayVertexBuffer !
     "glVertexArrayElementBuffer" SDL_GL_GetProcAddress 'sys-glVertexArrayElementBuffer !
     "glEnableVertexArrayAttrib" SDL_GL_GetProcAddress 'sys-glEnableVertexArrayAttrib !
@@ -548,7 +469,7 @@
 	4 'vcolorgl memfloat ;
 	
 ::GlDepth | deeph --
-	'vbasegl ! 1 'vbasegl memfloat ;
+	'vbasegl d! 1 'vbasegl memfloat ;
 	
 ::GLcls
 	$1800 0 'vcolorgl glClearBufferfv | GL_COLOR

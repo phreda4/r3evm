@@ -1,0 +1,31 @@
+# makefile for haiku
+
+CPP      = g++
+CC       = gcc
+OBJ      = r3.o r3d.o
+LIBS     = -s -flto
+INCS     = 
+CXXINCS  = 
+BIN      = r3hai r3haid
+CXXFLAGS = $(CXXINCS) -O2 -fpermissive -fomit-frame-pointer -fno-exceptions -fno-rtti 
+CFLAGS   = $(INCS) -O2
+RM       = rm -f
+
+.PHONY: all all-before all-after clean clean-custom
+
+all: all-before $(BIN) all-after
+
+clean: clean-custom
+	${RM} $(OBJ) $(BIN)
+
+r3hai: r3.o
+	$(CPP) r3.o -o r3hai $(LIBS)
+
+r3haid: r3d.o
+	$(CPP) r3d.o -o r3haid $(LIBS)
+
+r3.o: r3.cpp
+	$(CPP) -c r3.cpp -o r3.o $(CXXFLAGS)
+
+r3d.o: r3d.cpp
+	$(CPP) -c r3d.cpp -o r3d.o $(CXXFLAGS)
