@@ -5,13 +5,15 @@
 //  with cell size of 64 bits, 
 //
 
+//#define __linux__
+
 //#define DEBUG
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <cstring>
 
-#if defined(__linux__) || defined(__APPLE__ )
+#if defined(__linux__) || defined(__APPLE__) || defined(__HAIKU__)
 
 #include <dlfcn.h>
 #include <unistd.h>
@@ -840,6 +842,7 @@ return a == b;
 }
 
 // |WEB| emscripten only
+// |HAI| haiku only
 // |LIN| linux only
 // |WIN| windows only
 // |RPI| Raspberry PI only
@@ -850,7 +853,11 @@ str++;
   if (r3tok5(str,"MAC|")) {	// mac
     return str+4;
   }
-#elif defined(__linux__)
+#elif defined(__HAIKU__)
+  if (r3tok5(str,"HAI|")) {     // haiku specific
+    return str+4;
+  }
+#elif defined(__linux__) 
   if (r3tok5(str,"LIN|")) {	// linux specific
     return str+4;
   }
@@ -1367,7 +1374,7 @@ L_DFILL://FILL
 L_MEM://"MEM"
 	NOS++;*NOS=TOS;TOS=(__int64)&memdata[memd];NEXT;
 
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(__HAIKU__)
 L_LOADLIB: // "" -- hmo
 	TOS=(__int64)dlopen((char*)TOS,RTLD_NOW);NEXT; //RTLD_LAZY 1 RTLD_NOW 2
 L_GETPROCA: // hmo "" -- ad		
@@ -1546,7 +1553,7 @@ L_VWINCSTOR:op=*(__int64*)&memdata[op>>8];*(__int16*)op+=TOS;TOS=*NOS;NOS--;NEXT
 L_VDINCSTOR:op=*(__int64*)&memdata[op>>8];*(__int32*)op+=TOS;TOS=*NOS;NOS--;NEXT;//D+!
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__HAIKU__)
 #include <termios.h>
 #include <unistd.h>
 
@@ -1559,7 +1566,7 @@ void termreset(void) {fflush(stdout);tcsetattr(STDIN_FILENO, TCSADRAIN, &staterm
 ////////////////////////////////////////////////////////////////////////////
 int main(int argc, char* argv[])
 {
-#if defined(__linux__)
+#if defined(__linux__) || defined(__HAIKU__)
 termsave();
 atexit(termreset);
 #endif

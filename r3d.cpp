@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 // r3 concatenative programing language - Pablo Hugo Reda
 //
-// Compiler to dword-code and virtual machine for r3 lang, 
-//  with cell size of 64 bits, 
+// Compiler to dword-code and virtual machine for r3 lang,
+//  with cell size of 64 bits,
 //
 
 #define INLINEOFF
@@ -17,7 +17,7 @@
 #include <time.h>
 #include <string.h>
 
-#if __linux__ || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(__HAIKU__)
 
 #include <dlfcn.h>
 #include <unistd.h>
@@ -28,12 +28,12 @@
 #include <signal.h>
 #include <fcntl.h>
 
-typedef int64_t __int64; 
-typedef int32_t __int32; 
-typedef int16_t __int16; 
-typedef uint64_t __uint64; 
-typedef uint32_t __uint32; 
-typedef uint16_t __uint16; 
+typedef int64_t __int64;
+typedef int32_t __int32;
+typedef int16_t __int16;
+typedef uint64_t __uint64;
+typedef uint32_t __uint32;
+typedef uint16_t __uint16;
 
 int hm1,hm2,hm3,hm4;
 
@@ -49,28 +49,28 @@ return res;
 void endMshare(void *mm, int size, int *h) {
 if (mm != MAP_FAILED) munmap(mm, size);
 if (*h != -1) close(*h);
-}    
+}
 
 #else	// ------------------------------- WINDOWS
 #include <windows.h>
 
 typedef unsigned __int64 __uint64;
-typedef unsigned __int32 __uint32; 
-typedef unsigned __int16 __uint16;  
+typedef unsigned __int32 __uint32;
+typedef unsigned __int16 __uint16;
 
 HANDLE hm1,hm2,hm3,hm4;
 
 void *iniMshare(const char *fn,int size,HANDLE *h) {
 *h=OpenFileMappingA(FILE_MAP_ALL_ACCESS,NULL,fn);
 if (*h==0) { *h=CreateFileMappingA(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,size,fn); }
-return MapViewOfFile(*h,FILE_MAP_ALL_ACCESS,0,0,size);	
-}    
+return MapViewOfFile(*h,FILE_MAP_ALL_ACCESS,0,0,size);
+}
 
 void endMshare(void *mm,int size,HANDLE *h) {
 UnmapViewOfFile(mm);
 CloseHandle(*h);
 }
-      
+
 #endif
 // ------------------------------- OS
 
@@ -78,7 +78,7 @@ CloseHandle(*h);
 
 //--- this memory is shared for debugging
 //--- this memory is shared for debugging
-// 4kb 
+// 4kb
 typedef struct {
 	__int64 vmstate; // msg
 	__int64 vminfo; // msg
@@ -114,7 +114,7 @@ VirtualMachine *vm;
 /*------COMPILER------*/
 //----------------------
 // 0-imm 1-code 2-data 3-reserve 4-bytes 5-qwords
-int modo=0; 
+int modo=0;
 
 char *cerror=0;
 char *werror;
@@ -125,7 +125,7 @@ int memcsize=0;
 int memc=0;
 int *memcode;
 
-int memdsize=0xA00000;			// 10MB data 
+int memdsize=0xA00000;			// 10MB data
 int memd=0;
 char *memdata;
 
@@ -181,7 +181,7 @@ const char *r3asm[]={
 const char *r3bas[]={
 ";","(",")","[","]",
 "EX",
-"0?","1?","+?","-?", 								
+"0?","1?","+?","-?",
 "<?",">?","=?",">=?","<=?","<>?","AND?","NAND?","IN?",
 "DUP","DROP","OVER","PICK2","PICK3","PICK4","SWAP","NIP",
 "ROT","-ROT","2DUP","2DROP","3DROP","4DROP","2OVER","2SWAP",
@@ -250,7 +250,7 @@ const char *r3bas[]={
 
 //------ enumaration for table jump
 enum {
-FIN,LIT,ADR,CALL,VAR, 
+FIN,LIT,ADR,CALL,VAR,
 EX,
 ZIF,UIF,PIF,NIF,
 IFL,IFG,IFE,IFGE,IFLE,IFNE,IFAND,IFNAND,IFBT,
@@ -335,13 +335,13 @@ void printcode(int n)
 {
 if ((n&0xff)<5 && n!=0) {
 	printf(r3asm[n&0xff]);printf(" %x",n>>8);
-} else if (((n&0xff)>=IFL && (n&0xff)<=IFNAND) || (n&0xff)==JMPR) {	
+} else if (((n&0xff)>=IFL && (n&0xff)<=IFNAND) || (n&0xff)==JMPR) {
 	printf(r3bas[n&0xff]);printf(" >> %d",n>>8);
-} else if ((n&0xff)>=IFL1 && (n&0xff)<=IFNAND1) {	
+} else if ((n&0xff)>=IFL1 && (n&0xff)<=IFNAND1) {
 	printf(r3bas[n&0xff]);printf(" %d",n>>16);printf(" >> %d",n<<16>>24);
 } else if ((n&0xff)>SYSCALL10 ) {
-	printf(r3bas[(n&0xff)+1]);printf(" %x",n>>8);	
-} else 
+	printf(r3bas[(n&0xff)+1]);printf(" %x",n>>8);
+} else
 	printf(r3bas[n&0xff]);
 printf("\n");
 }
@@ -377,8 +377,8 @@ printf("diccionario\n");
 for(int i=0;i<cntdicc;i++) {
 	printf("%d. ",i);
 	printword(dicc[i].nombre);
-	printf("%x ",dicc[i].mem);	
-	printf("%x \n",dicc[i].info);	
+	printf("%x ",dicc[i].mem);
+	printf("%x \n",dicc[i].info);
 	}
 }
 
@@ -402,21 +402,21 @@ if ((unsigned char)*p<33) return 0;// no es numero
 switch(*p) {
   case '$': base=16;p++;break;// hexa
   case '%': base=2;p++;break;// binario
-  default:  base=10;break; 
-  }; 
+  default:  base=10;break;
+  };
 nro=0;if ((unsigned char)*p<33) return 0;// no es numero
 while ((unsigned char)*p>32) {
-  if (base!=10 && *p=='.') dig=0;  
-  else if (*p<='9') dig=*p-'0'; 
-  else if (*p>='a') dig=*p-'a'+10;  
-  else if (*p>='A') dig=*p-'A'+10;  
+  if (base!=10 && *p=='.') dig=0;
+  else if (*p<='9') dig=*p-'0';
+  else if (*p>='a') dig=*p-'a'+10;
+  else if (*p>='A') dig=*p-'A'+10;
   else return 0;
   if (dig<0 || dig>=base) return 0;
   nro*=base;nro+=dig;
   p++;
   };
-if (signo==1) nro=-nro;  
-return -1; 
+if (signo==1) nro=-nro;
+return -1;
 };
 
 // scan for a valid fixed point number begin in *p char
@@ -430,31 +430,31 @@ if (*p=='-') { p++;signo=1; } else if (*p=='+') p++;
 if ((unsigned char)*p<33) return 0;// no es numero
 nro=0;
 while ((unsigned char)*p>32) {
-  if (*p=='.') { parte0=nro;nro=1;if (*(p+1)<33) return 0; } 
+  if (*p=='.') { parte0=nro;nro=1;if (*(p+1)<33) return 0; }
   else  {
   	if (*p<='9') dig=*p-'0'; else dig=-1;
   	if (dig<0 || dig>9) return 0;
   	nro=(nro*10)+dig;
   	}
   p++;
-  };  
+  };
 int decim=1;
 __int64 num=nro;
 while (num>1) { decim*=10;num/=10; }
 num=0x10000*nro/decim;
 nro=(num&0xffff)|(parte0<<16);
 if (signo==1) nro=-nro;
-return -1; 
+return -1;
 };
 
 // uppercase a char
 char toupp(char c)
-{ 
+{
 return c&0xdf;
 }
 
 
-// compare two words, until space	
+// compare two words, until space
 int strequal(char *s1,char *s2)
 {
 while ((unsigned char)*s1>32) {
@@ -463,30 +463,30 @@ while ((unsigned char)*s1>32) {
 if (((unsigned char)*s2)>32) return 0;
 return -1;
 }
-	
-// advance pointer with space	
-char *trim(char *s)	
+
+// advance pointer with space
+char *trim(char *s)
 {
 while (((unsigned char)*s)<33&&*s!=0) s++;
 return s;
 }
 
 // advance to next word
-char *nextw(char *s)	
+char *nextw(char *s)
 {
 while (((unsigned char)*s)>32) s++;
 return s;
 }
 
 // advance to next line
-char *nextcr(char *s)	
+char *nextcr(char *s)
 {
 while (((unsigned char)*s)>31||*s==9) s++;
 return s;
 }
 
 // advance to next string ("), admit "" for insert " in a string, multiline is ok too
-char *nextstr(char *s) 
+char *nextstr(char *s)
 {
 s++;
 while (*s!=0) { if (*s==34) { s++;if (*s!=34) { s++;break; } } s++; }
@@ -495,32 +495,32 @@ return s;
 
 // ask for a word in the basic dicc
 int isBas(char *p)
-{    
+{
 nro=0;
 char **m=(char**)r3bas;
-while (**m!=0) { if (strequal(*m,p)) return -1; 
+while (**m!=0) { if (strequal(*m,p)) return -1;
 	*m++;nro++; }
-return 0;  
+return 0;
 };
 
 // ask for a word in the dicc, calculate local or exported too
-int isWord(char *p) 
-{ 
+int isWord(char *p)
+{
 int i=cntdicc;
-while (--i>-1) { 
+while (--i>-1) {
 	if (strequal(dicc[i].nombre,p) && ((dicc[i].info&1)==1 || i>=dicclocal)) return i;
 	}
 return -1;
 };
 
 // compile a token (int)
-void codetok(int nro) 
-{ 
-memcode[memc++]=nro; 
+void codetok(int nro)
+{
+memcode[memc++]=nro;
 }
 
 // close variable definition with a place when no definition
-void closevar() 
+void closevar()
 {
 if (cntdicc==0) return;
 //if (!dicc[cntdicc-1].info&0x10) return; // prev is var
@@ -530,8 +530,8 @@ memdata[memd]=0;memd+=8; // now 64 bits
 }
 
 // compile data definition, a VAR
-void compilaDATA(char *str) 
-{ 
+void compilaDATA(char *str)
+{
 int ex=0;
 closevar();
 if (*(str+1)=='#') { ex=1;str++; } // exported
@@ -544,9 +544,9 @@ cntdicc++;
 modo=2;
 }
 
-// compile a code definition, a WORD	
-void compilaCODE(char *str) 
-{ 
+// compile a code definition, a WORD
+void compilaCODE(char *str)
+{
 int ex=0;
 closevar();
 if (*(str+1)==':') { ex=1;str++; } // exported
@@ -555,9 +555,9 @@ dicc[cntdicc].mem=memc;
 dicc[cntdicc].info=ex;	// 0x10 es dato
 dicc[cntdicc].inc=includenow;
 cntdicc++;
-if (*(str+1)<33) { 
-	ex=boot;boot=memc; 
-	if (ex!=-1) { 
+if (*(str+1)<33) {
+	ex=boot;boot=memc;
+	if (ex!=-1) {
 		dicc[cntdicc-1].info|=0x8;	// flag for call boot
 		codetok((ex<<8)|CALL); } // call to prev boot code
 	}
@@ -566,28 +566,28 @@ lastblock=memc;
 }
 
 // store in datamemory a string
-int datasave(char *str) 
+int datasave(char *str)
 {
 int r=memd;
-for(;*str!=0;str++) { 
+for(;*str!=0;str++) {
 	if (*str==34) { str++;if (*str!=34) break; }
 	memdata[memd++]=*str;
 	}
-memdata[memd++]=0;	
+memdata[memd++]=0;
 return r;
 }
 
 // compile a string, in code save the token to retrieve too.
-void compilaSTR(char *str) 
+void compilaSTR(char *str)
 {
 str++;
-int ini=datasave(str);	
+int ini=datasave(str);
 if (modo<2) codetok((ini<<8)|ADR); // lit data
 }
 
 // Store in datamemory a number or reserve mem
-void datanro(__int64 n) { 
-char *p=&memdata[memd];	
+void datanro(__int64 n) {
+char *p=&memdata[memd];
 switch(modo){
 	case 2:*(__int64*)p=(__int64)n;memd+=8;break;
 	case 3:	for(int i=0;i<n;i++) { *p++=0; };memd+=n;break;
@@ -597,38 +597,38 @@ switch(modo){
 }
 
 // Compile adress of var
-void compilaADDR(int n) 
+void compilaADDR(int n)
 {
-if (modo>1) { 
+if (modo>1) {
 	if ((dicc[n].info&0x10)==0)
 		datanro(dicc[n].mem);
 	else
-		datanro((__int64)&memdata[dicc[n].mem]);	
-	return; 
+		datanro((__int64)&memdata[dicc[n].mem]);
+	return;
 	}
 codetok((dicc[n].mem<<8)+LIT+((dicc[n].info>>4)&1));  //1 code 2 data
 }
 
 // Compile literal
-void compilaLIT(__int64 n) 
+void compilaLIT(__int64 n)
 {
 if (modo>1) { datanro(n);return; }
 int token=n;
-codetok((token<<8)|LIT); 
+codetok((token<<8)|LIT);
 if ((token<<8>>8)==n) return;
 /* FAST but insegure for optimization */
 /*
 memc--;
-memcode[memc++]=LITF; 
+memcode[memc++]=LITF;
 *(__int64*)&memcode[memc]=n;
 memc+=2;
 */
 /* SLOW but not false token */
 token=n>>24;
-codetok((token<<8)|LIT2); 
+codetok((token<<8)|LIT2);
 if ((token<<8>>8)==(n>>24)) return;
 token=n>>48;
-codetok((token<<8)|LIT3); 
+codetok((token<<8)|LIT3);
 }
 
 // Start block code (
@@ -640,15 +640,15 @@ lastblock=memc;
 }
 
 // solve conditional void
-int solvejmp(int from,int to) 
+int solvejmp(int from,int to)
 {
 int whi=false;
 for (int i=from;i<to;i++) {
 	int op=memcode[i]&0xff;
-	if (op>=ZIF && op<=IFBT && (memcode[i]>>8)==0) { // patch while 
+	if (op>=ZIF && op<=IFBT && (memcode[i]>>8)==0) { // patch while
 		memcode[i]|=(memc-i)<<8;	// full dir
 		whi=true;
-	} else if (op>=IFL1 && op<=IFNAND1 && (memcode[i]&0xff00)==0) { // patch while 
+	} else if (op>=IFL1 && op<=IFNAND1 && (memcode[i]&0xff00)==0) { // patch while
 		memcode[i]|=((memc-i)<<8)&0xff00; // byte dir
 		whi=true;
 		}
@@ -663,14 +663,14 @@ int from=popA();
 int dist=memc-from;
 if (solvejmp(from,memc)) { // salta
 	codetok((-(dist+1)<<8)|JMPR); 	// jmpr
-} else { // patch if	
-	if ((memcode[from-1]&0xff)>=IFL1 && (memcode[from-1]&0xff)<=IFNAND1) { 
+} else { // patch if
+	if ((memcode[from-1]&0xff)>=IFL1 && (memcode[from-1]&0xff)<=IFNAND1) {
 		memcode[from-1]|=(dist<<8)&0xff00;	// byte dir
 	} else {
 		memcode[from-1]|=(dist<<8);		// full dir
 		}
 	}
-level--;	
+level--;
 lastblock=memc;
 }
 
@@ -678,7 +678,7 @@ lastblock=memc;
 void anonIn(void)
 {
 pushA(memc);
-codetok(JMP);	
+codetok(JMP);
 level++;
 lastblock=memc;
 }
@@ -689,7 +689,7 @@ void anonOut(void)
 int from=popA();
 memcode[from]|=(memc<<8);	// patch jmp
 codetok((from+1)<<8|LIT);
-level--;	
+level--;
 lastblock=memc;
 }
 
@@ -727,24 +727,24 @@ switch(n) {
 	//case MULDIV: t=lite(tok1)&lite(tok2);if ((tok2&0xff)==LIT) { back(t);return 1; } break;
 	//case MULSHR: t=lite(tok1)&lite(tok2);if ((tok2&0xff)==LIT) { back(t);return 1; } break;
 	//case CDIVSH: t=lite(tok1)&lite(tok2);if ((tok2&0xff)==LIT) { back(t);return 1; } break;
-	case NOT: t=~lite(tok1);back1(t);return 1; 
+	case NOT: t=~lite(tok1);back1(t);return 1;
 	case NEG: t=-lite(tok1);back1(t);return 1;
 	case ABS: t=lite(tok1);if (t<0)t=-t;back1(t);return 1;
 	case CSQRT: t=isqrt(lite(tok1));back1(t);return 1;
 	case CLZ: t=iclz(lite(tok1));back1(t);return 1;
 	}
-	
+
 return 0;
 }
 // compile word from base diccionary
-void compilaMAC(int n) 
+void compilaMAC(int n)
 {
 int tokpre=(lastblock==memc)?0:memcode[memc-1];
 int tokpre2=(lastblock>=(memc-1))?0:memcode[memc-2];
 if (modo>1) { dataMAC(n);return; }
 if (n==0) { 					// ;
-	if (level==0) { 
-		modo=0; 
+	if (level==0) {
+		modo=0;
 		if (memc-dicc[cntdicc-1].mem<4) dicc[cntdicc-1].info|=2; // INLINE (until 3 tokens)
 	} else {
 		dicc[cntdicc-1].info|=4; // multi ;
@@ -766,57 +766,57 @@ if (n==4) { dicc[cntdicc-1].info|=4;anonOut();return; }		//]	etiqueta;push
 if (n>=AND && n<=CLZ && (tokpre&0xff)==LIT) {
 	if (constfold(n,tokpre,tokpre2)==1) return;
 	}
-#endif	
+#endif
 // optimize conditional jump to short version
-if (n>=IFL && n<=IFNAND && (tokpre&0xff)==LIT && (tokpre<<8>>16)==(tokpre>>8)) { 
+if (n>=IFL && n<=IFNAND && (tokpre&0xff)==LIT && (tokpre<<8>>16)==(tokpre>>8)) {
 	memcode[memc-1]=((tokpre<<8)&0xffff0000)|(n-IFL+IFL1);
-	return; 
+	return;
 	}
 // SHLR  (<<)(>>)
 if (n==SHR && (tokpre&0xff)==LIT && (tokpre2&0xff)==SHL1) {
 	memcode[memc-2]=((tokpre<<8)&0xff0000)|(tokpre2&0xff00)|SHLR;
 	memc--;
-	return; 	
+	return;
 	}
-// SHLAR  (>>)(and) 18 bit mask 
+// SHLAR  (>>)(and) 18 bit mask
 if (n==AND && (tokpre&0xff)==LIT && (tokpre2&0xff)==SHR1 && (tokpre&0xfc000000)==0) {
 	memcode[memc-2]=((tokpre<<6)&0xffffc000)|(tokpre2&0x3f00)|SHLAR;
 	memc--;
-	return; 	
+	return;
 	}
 // LIT 16 *>> <</
 if ((n==MULSHR || n==CDIVSH) && (tokpre==((16<<8)|LIT))) {
 	if ((tokpre2&0xff)==LIT) {
 		memcode[memc-2]=(tokpre2&0xffffff00)|(n-MULSHR+MULSHR2);
 		memc--;
-		return; 	
+		return;
 		}
 	memcode[memc-1]=(n-MULSHR+MULSHR3); // 16 *>> <</
-	return; 	
+	return;
 	}
 // optimize operation with constant (NRO OP)
-if (n>=AND && n<=CDIVSH && (tokpre&0xff)==LIT) { 
+if (n>=AND && n<=CDIVSH && (tokpre&0xff)==LIT) {
 	memcode[memc-1]=(tokpre^LIT)|(n-ADD+ADD1);
-	return; 
+	return;
 	}
 if (n>=FECH && n<=DFECH) {
-	if ((tokpre&0xff)==ADD1) { // cte + @ c@ w@ d@ 	
+	if ((tokpre&0xff)==ADD1) { // cte + @ c@ w@ d@
 		memcode[memc-1]=(tokpre^ADD1)|(n-FECH+FECHa);
 		return;
 		}
 	if ((tokpre&0xff)==ADD && (tokpre2&0xff)==SHL1 && (tokpre2>>8)<4 && (tokpre2>>8)>0) { // 1|2|3 << + @ c@ w@ d@
-		memcode[memc-2]=FECH1+((n-FECH)*3)+(tokpre2>>8)-1; // 0 1 2 3 * + 1 2 3 
+		memcode[memc-2]=FECH1+((n-FECH)*3)+(tokpre2>>8)-1; // 0 1 2 3 * + 1 2 3
 		memc--;
 		return;
 		}
-	}		
+	}
 if (n>=STOR && n<=DSTOR) {
 	if ((tokpre&0xff)==ADD1) { // cte + ! c! w! d!
 		memcode[memc-1]=(tokpre^ADD1)|(n-STOR+STORa);
 		return;
 		}
 	if ((tokpre&0xff)==ADD && (tokpre2&0xff)==SHL1 && (tokpre2>>8)<4 && (tokpre2>>8)>0) { // 1|2|3 << + ! c! w! d!
-		memcode[memc-2]=STOR1+((n-STOR)*3)+(tokpre2>>8)-1; // 0 1 2 3 * + 1 2 3 
+		memcode[memc-2]=STOR1+((n-STOR)*3)+(tokpre2>>8)-1; // 0 1 2 3 * + 1 2 3
 		memc--;
 		return;
 		}
@@ -837,7 +837,7 @@ if (n>=FECH && n<=DINCSTOR) {
 		return;
 		}
 	}
-#endif	
+#endif
 ///////////////////////// OPTIMIZATION
 
 // ALWAYS VAR SYSCALL !!!
@@ -846,16 +846,16 @@ if (n>=SYSCALL0 && n<=SYSCALL10 && (tokpre&0xff)==VAR) {
 	return;
 	} // show error if not??
 
-codetok(n);	
+codetok(n);
 }
 
-void compilainline(int memt) 
+void compilainline(int memt)
 {
 int i;
 for(i=memt;(memcode[i]!=0)&&(memcode[i]&0xff)!=JMP;i++) {
-	if (memcode[i]>=AND&&memcode[i]<=BA) { 
+	if (memcode[i]>=AND&&memcode[i]<=BA) {
 		compilaMAC(memcode[i]);
-	} else { 
+	} else {
 		codetok(memcode[i]);
 		}
 	}
@@ -865,7 +865,7 @@ if ((memcode[i]&0xff)==JMP) {
 }
 
 // compile word
-void compilaWORD(int n) 
+void compilaWORD(int n)
 {
 if (modo>1) { datanro(n);return; }
 //printf("COMPILA %x (%x)\n",dicc[n].mem,dicc[n].info);
@@ -873,7 +873,7 @@ if (modo>1) { datanro(n);return; }
 
 #ifndef OPTOFF
 #ifndef INLINEOFF
-if ((dicc[n].info&6)==2) { 
+if ((dicc[n].info&6)==2) {
 	//printword(dicc[n].nombre);printf(" INLINE %x (%x)\n",dicc[n].mem,dicc[n].info);
 	compilainline(dicc[n].mem);return; } // INLINE, no ;;
 #endif
@@ -886,10 +886,10 @@ codetok((dicc[n].mem<<8)+CALL+((dicc[n].info>>4)&1));
 void seterror(char *f,char *s)
 {
 werror=s;
-cerror=f;	
+cerror=f;
 }
 
-// print error info 
+// print error info
 void printerror(char *name,char *src)
 {
 int line=1;
@@ -910,10 +910,10 @@ while (*lc>31||*lc==9) {
 *le=0;
 *nextcr(name)=0;
 FILE *errf = fopen("error.log", "w");
-fprintf(errf,"FILE:%s LINE:%d CHAR:%ld\n\n",name,line,cerror-lca);	
+fprintf(errf,"FILE:%s LINE:%d CHAR:%ld\n\n",name,line,cerror-lca);
 fprintf(errf,"%4d|%s\n     ",line,linee);
 for(char *p=lca;p<cerror;p++) if (*p==9) fprintf(errf,"\t"); else fprintf(errf," ");
-fprintf(errf,"^- %s\n",werror);	
+fprintf(errf,"^- %s\n",werror);
 fclose(errf);
 }
 
@@ -932,23 +932,27 @@ return a == b;
 char *nextcom(char *str)
 {
 str++;
-#if __APPLE__
+#if defined(__APPLE__)
   if (r3tok5(str,"MAC|")) {	// mac
     return str+4;
   }
-#elif __linux__
+#elif defined(__HAIKU__)
+  if (r3tok5(str,"HAI|")) { // haiku specific
+    return str+4;
+  }
+#elif defined(__linux__)
   if (r3tok5(str,"LIN|")) {	// linux specific
     return str+4;
   }
-#elif EMSCRIPTEN
+#elif defined(EMSCRIPTEN)
   if (r3tok5(str,"WEB|")) {	// web specific
     return str+4;
   }
-#elif __aarch64__
+#elif defined(__aarch64__)
   if (r3tok5(str,"RPI|")) {	// raspberry pi specific
     return str+4;
   }
-#elif __ANDROID__  
+#elif defined(__ANDROID__)
   if (r3tok5(str,"AND|")) {	// android
     return str+4;
   }
@@ -960,7 +964,7 @@ str++;
 return nextcr(str);
 }
 // tokeniza string
-int r3token(char *str) 
+int r3token(char *str)
 {
 level=0;
 while(*str!=0) {
@@ -968,30 +972,30 @@ while(*str!=0) {
 	switch (*str) {
 		case '^':	// include
 			str=nextcr(str);break;
-		case '|':	// comments	
-			str=nextcom(str);break; 
-		case '"':	// strings		
+		case '|':	// comments
+			str=nextcom(str);break;
+		case '"':	// strings
 			compilaSTR(str);str=nextstr(str);break;
 		case ':':	// $3a :  Definicion	// :CODE
 			compilaCODE(str);str=nextw(str);break;
 		case '#':	// $23 #  Variable	// #DATA
-			compilaDATA(str);str=nextw(str);break;	
+			compilaDATA(str);str=nextw(str);break;
 		case 0x27:	// $27 ' Direccion	// 'ADR
 			nro=isWord(str+1);
 			if (nro<0) { seterror(str,(char*)"adr not found");return 0; }
-			compilaADDR(nro);str=nextw(str);break;		
+			compilaADDR(nro);str=nextw(str);break;
 		default:
-			if (isNro(str)||isNrof(str)) { 
+			if (isNro(str)||isNrof(str)) {
 				compilaLIT(nro);str=nextw(str);break; }
-			if (isBas(str)) { 
+			if (isBas(str)) {
 				compilaMAC(nro);str=nextw(str);
 				if (level<0) { seterror(str,(char*)"Bad block");return 0; }
 				break; }
 			nro=isWord(str);
 			if (nro<0) { seterror(str,(char*)"word not found");return 0; }
-			if (modo==1) 
-				compilaWORD(nro); 
-			else 
+			if (modo==1)
+				compilaWORD(nro);
+			else
 				compilaADDR(nro);
 			str=nextw(str);break;
 		}
@@ -1005,7 +1009,7 @@ char *openfile(char *from,char *filename)
 long len;
 char *buff;
 FILE *f=fopen(filename,"rb");
-if (!f) { 
+if (!f) {
 	*nextcr(from)=0;
 	FILE *errf = fopen("error.log", "w");
 	fprintf(errf,"FILE:%s\n\n%s not found\n",from,filename);
@@ -1020,26 +1024,26 @@ if (fread(buff, 1, len, f) != (size_t)len) {}
 fclose(f);
 buff[len]=0;
 return buff;
-/*	
+/*
 int fd=open(name,O_RDONLY);
 int len=lseek(fd,0,SEEK_END);
 void *data=mmap(0,len,PROT_READ,MAP_PRIVATE,fd,0);
-*/  
+*/
 }
 
 // include logic, not load many times
 int isinclude(char* from,char *str)
 {
 char filename[1024];
-char *fn=filename;	
-char *ns=str;	
+char *fn=filename;
+char *ns=str;
 
 if (*str=='.') {
 	str++;
 	strcpy(filename,path);
 	while (*fn!=0) fn++;
 	}
-	
+
 while ((unsigned char)*str>31) { *fn++=*str++; }
 *fn=0;
 //printf("[%s]",filename);
@@ -1048,8 +1052,8 @@ for (int i=0;i<cntincludes;i++){
 	if (strequal(includes[i].nombre,ns)) return -1;
 	}
 includes[cntincludes].nombre=ns; // ./coso y coso son distintos !!
-includes[cntincludes].str=openfile(from,filename); 
-cntincludes++;	
+includes[cntincludes].str=openfile(from,filename);
+cntincludes++;
 return cntincludes-1;
 }
 
@@ -1070,17 +1074,17 @@ if (r3tok5(str+1,"MEM ")) {	// memory in Kb
 		memdsize=nro<<20;
 		if (memdsize<1<<20)	memdsize=1<<20; // 1MB min
 		}
-	}	
+	}
 return nextcom(str);
 }
 
 // resolve includes, recursive definition
-void r3includes(char *from,char *str) 
+void r3includes(char *from,char *str)
 {
 if (str==0) return;
 //if (*str=='.') { }
-	
-int ninc;	
+
+int ninc;
 while(*str!=0) {
 	str=trim(str);
 	switch (*str) {
@@ -1092,13 +1096,13 @@ while(*str!=0) {
 				}
 			str=nextcr(str);
 			break;
-		case '|':	// comments	
+		case '|':	// comments
 			str=syscom(str);break;
 		case ':':	// code
 			modo=1;str=nextw(str);break;
-		case '#':	// data	
-			modo=0;str=nextw(str);break;			
-		case '"':	// strings		
+		case '#':	// data
+			modo=0;str=nextw(str);break;
+		case '"':	// strings
 			memcsize+=modo;str=nextstr(str);break;
 		default:	// resto
 			memcsize+=modo;str=nextw(str);break;
@@ -1110,7 +1114,7 @@ return;
 char *sourcecode;
 
 // Compile code in file
-int r3compile(char *name) 
+int r3compile(char *name)
 {
 printf("\nr3debug - PHREDA\n");
 printf("compile:%s...",name);
@@ -1118,7 +1122,7 @@ printf("compile:%s...",name);
 strcpy(path,name);// para ^. ahora pone el path del codigo origen
 char *aa=path+strlen(path);
 while (path<aa) { if (*aa=='/'||*aa=='\\') { *aa=0;break; } aa--; }
- 
+
 //printf("*%s*",path);
 
 sourcecode=openfile(name,name);
@@ -1136,8 +1140,8 @@ boot=-1;
 memc=1; // direccion 0 para null
 memd=0;
 
-memcode=(int*)iniMshare("/code.mem",sizeof(int)*memcsize,&hm4);  
-memdata=(char*)iniMshare("/data.mem",memdsize,&hm2);  
+memcode=(int*)iniMshare("/code.mem",sizeof(int)*memcsize,&hm4);
+memdata=(char*)iniMshare("/data.mem",memdsize,&hm2);
 
 // tokenize includes
 for (int i=0;i<cntstacki;i++) {
@@ -1163,7 +1167,7 @@ void freesrc(void){
 freeinc();
 free(sourcecode);
 }
-	
+
 //----------------------
 /*--------RUNER--------*/
 //----------------------
@@ -1179,7 +1183,7 @@ void memset64(__uint64 *dest,__uint64 val,__uint32 count)
 /////////////////////////////////////////////////////////////////////
 // run code, from adress "boot"
 void startr3(int boot) {
-retstack[252-1]=0;    
+retstack[252-1]=0;
 ip=boot;
 TOS=0;
 NOS=&datastack[0];
@@ -1190,7 +1194,7 @@ REGA=0;REGB=0;
 #pragma GCC diagnostic ignored "-Wregister"
 
 void stepr3() {
-register __int64 op=memcode[ip++]; 
+register __int64 op=memcode[ip++];
 switch(op&0xff){
 	case FIN:ip=*RTOS;RTOS++;return; 								// ;
 	case LIT:NOS++;*NOS=TOS;TOS=op>>8;return;				// LIT1
@@ -1204,7 +1208,7 @@ switch(op&0xff){
 	case NIF:if (TOS>=0) {ip+=(op>>8);}; return;//NIF
 	case IFL:if (TOS<=*NOS) {ip+=(op>>8);} TOS=*NOS;NOS--;return;//IFL
 	case IFG:if (TOS>=*NOS) {ip+=(op>>8);} TOS=*NOS;NOS--;return;//IFG
-	case IFE:if (TOS!=*NOS) {ip+=(op>>8);} TOS=*NOS;NOS--;return;//IFN	
+	case IFE:if (TOS!=*NOS) {ip+=(op>>8);} TOS=*NOS;NOS--;return;//IFN
 	case IFGE:if (TOS>*NOS) {ip+=(op>>8);} TOS=*NOS;NOS--;return;//IFGE
 	case IFLE:if (TOS<*NOS) {ip+=(op>>8);} TOS=*NOS;NOS--;return;//IFLE
 	case IFNE:if (TOS==*NOS) {ip+=(op>>8);} TOS=*NOS;NOS--;return;//IFNO
@@ -1259,81 +1263,81 @@ switch(op&0xff){
 	case DFECH:TOS=*(__int32*)TOS;return;//D@
 	case FECHPLUS:NOS++;*NOS=TOS+8;TOS=*(__int64*)TOS;return;//@+
 	case CFECHPLUS:NOS++;*NOS=TOS+1;TOS=*(char*)TOS;return;// C@+
-	case WFECHPLUS:NOS++;*NOS=TOS+2;TOS=*(__int16*)TOS;return;//W@+			
-	case DFECHPLUS:NOS++;*NOS=TOS+4;TOS=*(__int32*)TOS;return;//D@+		
+	case WFECHPLUS:NOS++;*NOS=TOS+2;TOS=*(__int16*)TOS;return;//W@+
+	case DFECHPLUS:NOS++;*NOS=TOS+4;TOS=*(__int32*)TOS;return;//D@+
 	case STOR:*(__int64*)TOS=(__int64)*NOS;NOS--;TOS=*NOS;NOS--;return;// !
 	case CSTOR:*(char*)TOS=(char)*NOS;NOS--;TOS=*NOS;NOS--;return;//C!
-	case WSTOR:*(__int16*)TOS=*NOS;NOS--;TOS=*NOS;NOS--;return;//W!		
+	case WSTOR:*(__int16*)TOS=*NOS;NOS--;TOS=*NOS;NOS--;return;//W!
 	case DSTOR:*(__int32*)TOS=*NOS;NOS--;TOS=*NOS;NOS--;return;//D!
 	case STOREPLUS:*(__int64*)TOS=*NOS;NOS--;TOS+=8;return;// !+
 	case CSTOREPLUS:*(char*)TOS=*NOS;NOS--;TOS++;return;//C!+
-	case WSTOREPLUS:*(__int16*)TOS=*NOS;NOS--;TOS+=2;return;//W!+	
+	case WSTOREPLUS:*(__int16*)TOS=*NOS;NOS--;TOS+=2;return;//W!+
 	case DSTOREPLUS:*(__int32*)TOS=*NOS;NOS--;TOS+=4;return;//D!+
 	case INCSTOR:*(__int64*)TOS+=*NOS;NOS--;TOS=*NOS;NOS--;return;//+!
 	case CINCSTOR:*(char*)TOS+=*NOS;NOS--;TOS=*NOS;NOS--;return;//C+!
-	case WINCSTOR:*(__int16*)TOS+=*NOS;NOS--;TOS=*NOS;NOS--;return;//W+!	
+	case WINCSTOR:*(__int16*)TOS+=*NOS;NOS--;TOS=*NOS;NOS--;return;//W+!
 	case DINCSTOR:*(__int32*)TOS+=*NOS;NOS--;TOS=*NOS;NOS--;return;//D+!
-	
+
 	case TOA:REGA=TOS;TOS=*NOS;NOS--;return; //>A
-	case ATO:NOS++;*NOS=TOS;TOS=REGA;return; //A> 
-	case AA:REGA+=TOS;TOS=*NOS;NOS--;return;//A+ 	
-	
+	case ATO:NOS++;*NOS=TOS;TOS=REGA;return; //A>
+	case AA:REGA+=TOS;TOS=*NOS;NOS--;return;//A+
+
 	case AF:NOS++;*NOS=TOS;TOS=*(__int64*)REGA;return;//A@
-	case AS:*(__int64*)REGA=TOS;TOS=*NOS;NOS--;return;//A! 
-	case AFA:NOS++;*NOS=TOS;TOS=*(__int64*)REGA;REGA+=8;return;//A@+ 
+	case AS:*(__int64*)REGA=TOS;TOS=*NOS;NOS--;return;//A!
+	case AFA:NOS++;*NOS=TOS;TOS=*(__int64*)REGA;REGA+=8;return;//A@+
 	case ASA:*(__int64*)REGA=TOS;TOS=*NOS;NOS--;REGA+=8;return;//A!+
 	case CAF:NOS++;*NOS=TOS;TOS=*(char*)REGA;return;//cA@
-	case CAS:*(char*)REGA=TOS;TOS=*NOS;NOS--;return;//cA! 
-	case CAFA:NOS++;*NOS=TOS;TOS=*(char*)REGA;REGA++;return;//cA@+ 
+	case CAS:*(char*)REGA=TOS;TOS=*NOS;NOS--;return;//cA!
+	case CAFA:NOS++;*NOS=TOS;TOS=*(char*)REGA;REGA++;return;//cA@+
 	case CASA:*(char*)REGA=TOS;TOS=*NOS;NOS--;REGA++;return;//cA!+
 	case DAF:NOS++;*NOS=TOS;TOS=*(__int32*)REGA;return;//dA@
-	case DAS:*(__int32*)REGA=TOS;TOS=*NOS;NOS--;return;//dA! 
-	case DAFA:NOS++;*NOS=TOS;TOS=*(__int32*)REGA;REGA+=4;return;//dA@+ 
+	case DAS:*(__int32*)REGA=TOS;TOS=*NOS;NOS--;return;//dA!
+	case DAFA:NOS++;*NOS=TOS;TOS=*(__int32*)REGA;REGA+=4;return;//dA@+
 	case DASA:*(__int32*)REGA=TOS;TOS=*NOS;NOS--;REGA+=4;return;//dA!+
-	
+
 	case TOB:REGB=TOS;TOS=*NOS;NOS--;return; //>B
-	case BTO:NOS++;*NOS=TOS;TOS=REGB;return; //B> 
-	case BA:REGB+=TOS;TOS=*NOS;NOS--;return;//B+ 
+	case BTO:NOS++;*NOS=TOS;TOS=REGB;return; //B>
+	case BA:REGB+=TOS;TOS=*NOS;NOS--;return;//B+
 
 	case BF:NOS++;*NOS=TOS;TOS=*(__int64*)REGB;return;//B@
-	case BS:*(__int64*)REGB=TOS;TOS=*NOS;NOS--;return;//B! 
-	case BFA:NOS++;*NOS=TOS;TOS=*(__int64*)REGB;REGB+=8;return;//B@+ 
+	case BS:*(__int64*)REGB=TOS;TOS=*NOS;NOS--;return;//B!
+	case BFA:NOS++;*NOS=TOS;TOS=*(__int64*)REGB;REGB+=8;return;//B@+
 	case BSA:*(__int64*)REGB=TOS;TOS=*NOS;NOS--;REGB+=8;return;//B!+
 
 	case CBF:NOS++;*NOS=TOS;TOS=*(char*)REGB;return;//cB@
-	case CBS:*(char*)REGB=TOS;TOS=*NOS;NOS--;return;//cB! 
-	case CBFA:NOS++;*NOS=TOS;TOS=*(char*)REGB;REGB++;return;//cB@+ 
+	case CBS:*(char*)REGB=TOS;TOS=*NOS;NOS--;return;//cB!
+	case CBFA:NOS++;*NOS=TOS;TOS=*(char*)REGB;REGB++;return;//cB@+
 	case CBSA:*(char*)REGB=TOS;TOS=*NOS;NOS--;REGB++;return;//cB!+
 
 	case DBF:NOS++;*NOS=TOS;TOS=*(__int32*)REGB;return;//dB@
-	case DBS:*(__int32*)REGB=TOS;TOS=*NOS;NOS--;return;//dB! 
-	case DBFA:NOS++;*NOS=TOS;TOS=*(__int32*)REGB;REGB+=4;return;//dB@+ 
+	case DBS:*(__int32*)REGB=TOS;TOS=*NOS;NOS--;return;//dB!
+	case DBFA:NOS++;*NOS=TOS;TOS=*(__int32*)REGB;REGB+=4;return;//dB@+
 	case DBSA:*(__int32*)REGB=TOS;TOS=*NOS;NOS--;REGB+=4;return;//dB!+
 
 	case SAVEAB:RTOS--;*RTOS=REGA;RTOS--;*RTOS=REGB;return;// ab[
 	case LOADBA:REGB=*RTOS;RTOS++;REGA=*RTOS;RTOS++;return;// ]ba
-	
-	case MOVED://QMOVE 
+
+	case MOVED://QMOVE
 //		W=(unsigned __int64)*(NOS-1);op=(unsigned __int64)*NOS;
 //		while (TOS--) { *(unsigned __int64*)W=*(unsigned __int64*)op;W+=8;op+=8; }
-		memcpy((void*)*(NOS-1),(void*)*NOS,TOS<<3);	
+		memcpy((void*)*(NOS-1),(void*)*NOS,TOS<<3);
 		NOS-=2;TOS=*NOS;NOS--;return;
-	case MOVEA://MOVE> 
+	case MOVEA://MOVE>
 //		W=(unsigned __int64)*(NOS-1)+(TOS<<3);op=(unsigned __int64)*NOS+(TOS<<3);
 //		while (TOS--) { W-=8;op-=8;*(unsigned __int64*)W=*(unsigned __int64*)op; }
-		memmove((void*)*(NOS-1),(void*)*NOS,TOS<<3);		
+		memmove((void*)*(NOS-1),(void*)*NOS,TOS<<3);
 		NOS-=2;TOS=*NOS;NOS--;return;
 	case FILL://QFILL
 //		W=(unsigned __int64)*(NOS-1);op=*NOS;while (TOS--) { *(unsigned __int64*)W=op;W+=8; }
-		memset64((__uint64*)*(NOS-1),*NOS,TOS);		
+		memset64((__uint64*)*(NOS-1),*NOS,TOS);
 		NOS-=2;TOS=*NOS;NOS--;return;
 
-	case CMOVED://CMOVE 
+	case CMOVED://CMOVE
 //		W=(__int64)*(NOS-1);op=(__int64)*NOS;
 //		while (TOS--) { *(char*)W=*(char*)op;W++;op++; }
 		memcpy((void*)*(NOS-1),(void*)*NOS,TOS);
 		NOS-=2;TOS=*NOS;NOS--;return;
-	case CMOVEA://CMOVE> 
+	case CMOVEA://CMOVE>
 //		W=(__int64)*(NOS-1)+TOS;op=(__int64)*NOS+TOS;
 //		while (TOS--) { W--;op--;*(char*)W=*(char*)op; }
 		memmove((void*)*(NOS-1),(void*)*NOS,TOS);
@@ -1343,13 +1347,13 @@ switch(op&0xff){
 		memset((void*)*(NOS-1),*NOS,TOS);
 		NOS-=2;TOS=*NOS;NOS--;return;
 
-	
-	case DMOVED://MOVE 
+
+	case DMOVED://MOVE
 //		W=(__int64)*(NOS-1);op=(__int64)*NOS;
 //		while (TOS--) { *(int*)W=*(int*)op;W+=4;op+=4; }
 		memcpy((void*)*(NOS-1),(void*)*NOS,TOS<<2);
 		NOS-=2;TOS=*NOS;NOS--;return;
-	case DMOVEA://MOVE> 
+	case DMOVEA://MOVE>
 //		W=(__int64)*(NOS-1)+(TOS<<2);op=(__int64)(*NOS)+(TOS<<2);
 //		while (TOS--) { W-=4;op-=4;*(int*)W=*(int*)op; }
 		memmove((void*)*(NOS-1),(void*)*NOS,TOS<<2);
@@ -1361,10 +1365,10 @@ switch(op&0xff){
 	case MEM://"MEM"
 		NOS++;*NOS=TOS;TOS=(__int64)&memdata[memd];return;
 
-#if __linux__ || defined(__APPLE__)
+#if defined(__linux__) || defined(__APPLE__) || defined(__HAIKU__)
 	case LOADLIB: // "" -- hmo
 		TOS=(__int64)dlopen((char*)TOS,RTLD_NOW);return; //RTLD_LAZY 1 RTLD_NOW 2
-	case GETPROCA: // hmo "" -- ad		
+	case GETPROCA: // hmo "" -- ad
 		TOS=(__int64)dlsym((void*)*NOS,(char*)TOS);NOS--;return;
 #else	// WINDOWS
 	case LOADLIB: // "" -- hmo
@@ -1372,50 +1376,50 @@ switch(op&0xff){
 	case GETPROCA: // hmo "" -- ad
 		TOS=(__int64)GetProcAddress((HMODULE)*NOS,(char*)TOS);NOS--;return;
 #endif
-		 
+
 	case SYSCALL0: // adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		NOS++;*NOS=TOS;TOS=(__int64)(* (__int64(*)())op)();return;
-	case SYSCALL1: // a0 adr -- rs 
+	case SYSCALL1: // a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64))op)(TOS);return;
-	case SYSCALL2: // a0 adr -- rs 
+	case SYSCALL2: // a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64))op)(*NOS,TOS);NOS--;return;
-	case SYSCALL3: // a1 a0 adr -- rs 
+	case SYSCALL3: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64))op)(*(NOS-1),*NOS,TOS);NOS-=2;return;
-	case SYSCALL4: // a1 a0 adr -- rs 
+	case SYSCALL4: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64,__int64))op)(*(NOS-2),*(NOS-1),*NOS,TOS);NOS-=3;return;
-	case SYSCALL5: // a1 a0 adr -- rs 
+	case SYSCALL5: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64,__int64,__int64))op)(*(NOS-3),*(NOS-2),*(NOS-1),*NOS,TOS);NOS-=4;return;
-	case SYSCALL6: // a1 a0 adr -- rs 
+	case SYSCALL6: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64,__int64,__int64,__int64))op)(*(NOS-4),*(NOS-3),*(NOS-2),*(NOS-1),*NOS,TOS);NOS-=5;return;
-	case SYSCALL7: // a1 a0 adr -- rs 
+	case SYSCALL7: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64,__int64,__int64,__int64,__int64))op)(*(NOS-5),*(NOS-4),*(NOS-3),*(NOS-2),*(NOS-1),*NOS,TOS);NOS-=6;return;
-	case SYSCALL8: // a1 a0 adr -- rs 
+	case SYSCALL8: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64,__int64,__int64,__int64,__int64,__int64))op)(*(NOS-6),*(NOS-5),*(NOS-4),*(NOS-3),*(NOS-2),*(NOS-1),*NOS,TOS);NOS-=7;return;
-	case SYSCALL9: // a1 a0 adr -- rs 
+	case SYSCALL9: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64,__int64,__int64,__int64,__int64,__int64,__int64))op)(*(NOS-7),*(NOS-6),*(NOS-5),*(NOS-4),*(NOS-3),*(NOS-2),*(NOS-1),*NOS,TOS);NOS-=8;return;
-	case SYSCALL10: // a1 a0 adr -- rs 
+	case SYSCALL10: // a1 a0 adr -- rs
 		op=*(__int64*)&memdata[op>>8];
 		TOS=(__int64)(* (__int64(*)(__int64,__int64,__int64,__int64,__int64,__int64,__int64,__int64,__int64,__int64))op)(*(NOS-8),*(NOS-7),*(NOS-6),*(NOS-5),*(NOS-4),*(NOS-3),*(NOS-2),*(NOS-1),*NOS,TOS);NOS-=9;return;
 /* -- DEBUG
 	case DOT:printf("%llx ",TOS);TOS=*NOS;NOS--;return;
 	case DOTS:printf((char*)TOS);TOS=*NOS;NOS--;return;
-*/	
+*/
 //	case ENDWORD: return;
 //----------------- ONLY INTERNAL
 	case JMP:ip=(op>>8);return;//JMP							// JMP
-	case JMPR:ip+=(op>>8);return;//JMP						// JMPR	
+	case JMPR:ip+=(op>>8);return;//JMP						// JMPR
 	case LIT2:TOS=(TOS&0xffffff)|((op>>8)<<24);return;	// LIT ....xxxxxxaaaaaa
-	case LIT3:TOS=(TOS&0xffffffffffff)|((op>>8)<<48);return;// LIT xxxx......aaaaaa	
+	case LIT3:TOS=(TOS&0xffffffffffff)|((op>>8)<<48);return;// LIT xxxx......aaaaaa
 	case LITF:NOS++;*NOS=TOS;TOS=*(__int64*)(&memcode[ip]);ip+=2;return; // insegure for optimization
 //----------------- OPTIMIZED WORD
 #ifndef OPTOFF // DISABLE
@@ -1438,9 +1442,9 @@ switch(op&0xff){
 
 	case MULSHR2:op>>=8;TOS=((__int128)TOS*op)>>16;return;//MULSHR .. 234 16 *>>
 	case CDIVSH2:op>>=8;TOS=(__int128)(TOS<<16)/op;return;//CDIVSH ... 23 16 <</
-	
+
 	case MULSHR3:TOS=((__int128)(*NOS)*TOS)>>16;NOS--;return;//MULSHR .. XX 16 *>>
-	case CDIVSH3:TOS=(__int128)((*NOS)<<16)/TOS;NOS--;return;//CDIVSH .. XX 16 <</	
+	case CDIVSH3:TOS=(__int128)((*NOS)<<16)/TOS;NOS--;return;//CDIVSH .. XX 16 <</
 
 	case IFL1:if ((op>>16)<=TOS) ip+=(op<<48>>56);return;//IFL <<32>>49
 	case IFG1:if ((op>>16)>=TOS) ip+=(op<<48>>56);return;//IFG
@@ -1453,7 +1457,7 @@ switch(op&0xff){
 	// signed and unsigned transformation
 	case SHLR:TOS=(TOS<<((op>>8)&0xff))>>(op>>16);return; // SHLR  ( << >>) extend sign
 	case SHLAR:TOS=(TOS>>((op>>8)&0x3f))&((unsigned)op>>14);return; // SHRAND  (>> and) unsigned
-	// cte + @ c@ w@ d@ 
+	// cte + @ c@ w@ d@
 	case FECHa:TOS=*(__int64*)(TOS+(op>>8));return;//+ @
 	case CFECHa:TOS=*(char*)(TOS+(op>>8));return;//+C@
 	case WFECHa:TOS=*(__int16*)(TOS+(op>>8));return;//+W@
@@ -1463,7 +1467,7 @@ switch(op&0xff){
 	case CSTORa:*(char*)(TOS+(op>>8))=*NOS;TOS=*(NOS-1);NOS-=2;return;//+ C!
 	case WSTORa:*(__int16*)(TOS+(op>>8))=*NOS;TOS=*(NOS-1);NOS-=2;return;//+ W!
 	case DSTORa:*(__int32*)(TOS+(op>>8))=*NOS;TOS=*(NOS-1);NOS-=2;return;//+ D!
-	// 1|2|3 << + @ c@ w@ d@ 
+	// 1|2|3 << + @ c@ w@ d@
 	case FECH1:TOS=*(__int64*)((TOS<<1)+(*NOS));NOS--;return;//1<<+@
 	case FECH2:TOS=*(__int64*)((TOS<<2)+(*NOS));NOS--;return;//2<<+@
 	case FECH3:TOS=*(__int64*)((TOS<<3)+(*NOS));NOS--;return;//3<<+@
@@ -1489,34 +1493,34 @@ switch(op&0xff){
 	case DSTOR1:*(__int32*)((TOS<<1)+(*NOS))=*(NOS-1);TOS=*(NOS-2);NOS-=3;return;//1<<+D!
 	case DSTOR2:*(__int32*)((TOS<<2)+(*NOS))=*(NOS-1);TOS=*(NOS-2);NOS-=3;return;//2<<+D!
 	case DSTOR3:*(__int32*)((TOS<<3)+(*NOS))=*(NOS-1);TOS=*(NOS-2);NOS-=3;return;//3<<+D!
-	case AA1:REGA+=(op>>8);return;//LIT A+ 	
-	case BA1:REGB+=(op>>8);return;//LIT B+ 	
-	
+	case AA1:REGA+=(op>>8);return;//LIT A+
+	case BA1:REGB+=(op>>8);return;//LIT B+
+
 	//(__int64)&memdata[op>>8]
-	// 'var MEM	
+	// 'var MEM
 	case AFECH: NOS++;*NOS=TOS;TOS=*(__int64*)&memdata[op>>8];return;//@
 	case ACFECH:NOS++;*NOS=TOS;TOS=*(char*)&memdata[op>>8];return;	//C@
 	case AWFECH:NOS++;*NOS=TOS;TOS=*(__int16*)&memdata[op>>8];return;//W@
 	case ADFECH:NOS++;*NOS=TOS;TOS=*(__int32*)&memdata[op>>8];return;//D@
-	
+
 	case AFECHPLUS: op=(__int64)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+8;TOS=*(__int64*)op;return;//@+
 	case ACFECHPLUS:op=(__int64)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+1;TOS=*(char*)op;return;// C@+
-	case AWFECHPLUS:op=(__int64)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+2;TOS=*(__int16*)op;return;//W@+			
-	case ADFECHPLUS:op=(__int64)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+4;TOS=*(__int32*)op;return;//D@+		
-	
+	case AWFECHPLUS:op=(__int64)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+2;TOS=*(__int16*)op;return;//W@+
+	case ADFECHPLUS:op=(__int64)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+4;TOS=*(__int32*)op;return;//D@+
+
 	case ASTOR: *(__int64*)&memdata[op>>8]=TOS;TOS=*NOS;NOS--;return;// !
 	case ACSTOR:*(char*)&memdata[op>>8]=TOS;TOS=*NOS;NOS--;return;//C!
-	case AWSTOR:*(__int16*)&memdata[op>>8]=TOS;TOS=*NOS;NOS--;return;//W!		
+	case AWSTOR:*(__int16*)&memdata[op>>8]=TOS;TOS=*NOS;NOS--;return;//W!
 	case ADSTOR:*(__int32*)&memdata[op>>8]=TOS;TOS=*NOS;NOS--;return;//D!
-	
+
 	case ASTOREPLUS: op=(__int64)&memdata[op>>8];*(__int64*)op=TOS;TOS=op+8;return;// !+
 	case ACSTOREPLUS:op=(__int64)&memdata[op>>8];*(char*)op=TOS;TOS=op+1;return;//C!+
-	case AWSTOREPLUS:op=(__int64)&memdata[op>>8];*(__int16*)op=TOS;TOS=op+2;return;//W!+	
+	case AWSTOREPLUS:op=(__int64)&memdata[op>>8];*(__int16*)op=TOS;TOS=op+2;return;//W!+
 	case ADSTOREPLUS:op=(__int64)&memdata[op>>8];*(__int32*)op=TOS;TOS=op+4;return;//D!+
-	
+
 	case AINCSTOR: *(__int64*)&memdata[op>>8]+=TOS;TOS=*NOS;NOS--;return;//+!
 	case ACINCSTOR:*(char*)&memdata[op>>8]+=TOS;TOS=*NOS;NOS--;return;//C+!
-	case AWINCSTOR:*(__int16*)&memdata[op>>8]+=TOS;TOS=*NOS;NOS--;return;//W+!	
+	case AWINCSTOR:*(__int16*)&memdata[op>>8]+=TOS;TOS=*NOS;NOS--;return;//W+!
 	case ADINCSTOR:*(__int32*)&memdata[op>>8]+=TOS;TOS=*NOS;NOS--;return;//D+!
 	// var MEM
 	//*(__int64*)&memdata[op>>8]
@@ -1524,25 +1528,25 @@ switch(op&0xff){
 	case VCFECH:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;TOS=*(char*)op;return;	//C@
 	case VWFECH:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;TOS=*(__int16*)op;return;//W@
 	case VDFECH:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;TOS=*(__int32*)op;return;//D@
-	
+
 	case VFECHPLUS: op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+8;TOS=*(__int64*)op;return;//@+
 	case VCFECHPLUS:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+1;TOS=*(char*)op;return;// C@+
-	case VWFECHPLUS:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+2;TOS=*(__int16*)op;return;//W@+			
-	case VDFECHPLUS:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+4;TOS=*(__int32*)op;return;//D@+		
-	
+	case VWFECHPLUS:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+2;TOS=*(__int16*)op;return;//W@+
+	case VDFECHPLUS:op=*(__int64*)&memdata[op>>8];NOS++;*NOS=TOS;NOS++;*NOS=op+4;TOS=*(__int32*)op;return;//D@+
+
 	case VSTOR: op=*(__int64*)&memdata[op>>8];*(__int64*)op=TOS;TOS=*NOS;NOS--;return;// !
 	case VCSTOR:op=*(__int64*)&memdata[op>>8];*(char*)op=TOS;TOS=*NOS;NOS--;return;//C!
-	case VWSTOR:op=*(__int64*)&memdata[op>>8];*(__int16*)op=TOS;TOS=*NOS;NOS--;return;//W!		
+	case VWSTOR:op=*(__int64*)&memdata[op>>8];*(__int16*)op=TOS;TOS=*NOS;NOS--;return;//W!
 	case VDSTOR:op=*(__int64*)&memdata[op>>8];*(__int32*)op=TOS;TOS=*NOS;NOS--;return;//D!
-	
+
 	case VSTOREPLUS: op=*(__int64*)&memdata[op>>8];*(__int64*)op=TOS;TOS=op+8;return;// !+
 	case VCSTOREPLUS:op=*(__int64*)&memdata[op>>8];*(char*)op=TOS;TOS=op+1;return;//C!+
-	case VWSTOREPLUS:op=*(__int64*)&memdata[op>>8];*(__int16*)op=TOS;TOS=op+2;return;//W!+	
+	case VWSTOREPLUS:op=*(__int64*)&memdata[op>>8];*(__int16*)op=TOS;TOS=op+2;return;//W!+
 	case VDSTOREPLUS:op=*(__int64*)&memdata[op>>8];*(__int32*)op=TOS;TOS=op+4;return;//D!+
-	
+
 	case VINCSTOR: op=*(__int64*)&memdata[op>>8];*(__int64*)op+=TOS;TOS=*NOS;NOS--;return;//+!
 	case VCINCSTOR:op=*(__int64*)&memdata[op>>8];*(char*)op+=TOS;TOS=*NOS;NOS--;return;//C+!
-	case VWINCSTOR:op=*(__int64*)&memdata[op>>8];*(__int16*)op+=TOS;TOS=*NOS;NOS--;return;//W+!	
+	case VWINCSTOR:op=*(__int64*)&memdata[op>>8];*(__int16*)op+=TOS;TOS=*NOS;NOS--;return;//W+!
 	case VDINCSTOR:op=*(__int64*)&memdata[op>>8];*(__int32*)op+=TOS;TOS=*NOS;NOS--;return;//D+!
 #endif
 	}
@@ -1557,7 +1561,7 @@ while (*s>32) fputc(*s++,f);
 
 // save info image
 void saveimagen(const char *fn) {
-__int64 value;	
+__int64 value;
 FILE *file=fopen(fn,"wb");if (file==NULL) return;
 fwrite(&cntdicc,sizeof(short),1,file);
 fwrite(&dicclocal,sizeof(short),1,file);
@@ -1592,7 +1596,7 @@ for (int i=0;i<cntdicc;i++) {
 	v=((__int64)dicc[i].inc<<58)|((__int64)pos<<40)|(dicc[i].mem<<8)|dicc[i].info;
 	fwrite((void*)&v,8,1,file);
 	p=dicc[i].nombre;
-	while (*p>32) {	p++;pos++;} 
+	while (*p>32) {	p++;pos++;}
 	pos++;
 	}
 
@@ -1611,14 +1615,14 @@ LONG WINAPI error_filter(PEXCEPTION_POINTERS pExInfo) {
     DWORD code = pExInfo->ExceptionRecord->ExceptionCode;
 	vmstate=(code<<8)|0; //error->stop
 	while ((vmstate&0xff)!=0xfe) { Sleep(1000); } // espera senial
-    return EXCEPTION_EXECUTE_HANDLER;  
+    return EXCEPTION_EXECUTE_HANDLER;
 }
 
 void install_handler() { SetUnhandledExceptionFilter(error_filter); }
 void uninstall_handler() { SetUnhandledExceptionFilter(NULL); }
 
 #else  // Linux/Unix
-  
+
 void error_handler(int sig) {
     int code= (int)(uintptr_t)sig;
     vmstate=(code<<8)|0; //error->stop
@@ -1654,7 +1658,7 @@ void uninstall_handler() {
 int *breakpoint;
 
 static void checkbreakpoint(void) {
-int *bp=breakpoint;	
+int *bp=breakpoint;
 while (*bp!=0) {
 	if (ip==*bp) { vmstate=0x0; } //breakpoint
 	bp++;
@@ -1669,14 +1673,14 @@ checkbreakpoint();
 
 void playr3(void) {
 __int64 *RS;
-while ((vmstate&0xff)!=0xfe) { 
+while ((vmstate&0xff)!=0xfe) {
 	switch(vmstate&0xff) {
 	case 0: // stop state
 #ifdef _WIN32
 	    Sleep(100);
 #else
 	    usleep(100000);
-#endif	
+#endif
 		break;
 	case 1: // play state
 		if (ip==0) { vmstate=0xfe;return; }
@@ -1698,7 +1702,7 @@ while ((vmstate&0xff)!=0xfe) {
 	case 5: // up step
 		RS=RTOS+1;
 		vmstate=4;
-		break;		
+		break;
 		}
 	}
 }
@@ -1708,9 +1712,9 @@ while ((vmstate&0xff)!=0xfe) {
 int main(int argc, char* argv[])
 {
 char *filename;
-if (argc>1) 
-	filename=argv[1]; 
-else 
+if (argc>1)
+	filename=argv[1];
+else
 	filename=(char*)"main.r3";
 if (!r3compile(filename)) return -1;
 
