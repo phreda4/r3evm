@@ -27,6 +27,8 @@
 #include <stdint.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <setjmp.h>
+#include <sys/stat.h>
 
 typedef int64_t __int64;
 typedef int32_t __int32;
@@ -53,6 +55,7 @@ if (*h != -1) close(*h);
 
 #else	// ------------------------------- WINDOWS
 #include <windows.h>
+#include <direct.h>
 
 typedef unsigned __int64 __uint64;
 typedef unsigned __int32 __uint32;
@@ -75,6 +78,28 @@ CloseHandle(*h);
 // ------------------------------- OS
 
 //////////// shred mem
+
+// names of the shared objects. With a session token (argv[2], given by the debugger) the names
+// are unique per session, so an old or orphan r3d can not share them with a new one.
+//  0 debug  1 bp  2 data  3 code
+static const char *shmsess=NULL;
+static char shmbuf[4][64];
+static const char *shmn(int i)
+{
+static const char *b[4]={"debug","bp","data","code"};
+if (shmsess) snprintf(shmbuf[i],64,"/%s.%s.mem",b[i],shmsess);
+else snprintf(shmbuf[i],64,"/%s.mem",b[i]);
+return shmbuf[i];
+}
+
+#ifdef _WIN32
+static int shmbad(void *p) { return p==NULL; }
+static void shmclean(void) { }			// named mappings die with the last handle
+#else
+static int shmbad(void *p) { return p==MAP_FAILED; }
+// the objects of a previous run (any state, any size) are removed: every run starts from zero
+static void shmclean(void) { for (int i=0;i<4;i++) shm_unlink(shmn(i)); }
+#endif
 
 //--- this memory is shared for debugging
 //--- this memory is shared for debugging
@@ -1140,8 +1165,9 @@ boot=-1;
 memc=1; // direccion 0 para null
 memd=0;
 
-memcode=(int*)iniMshare("/code.mem",sizeof(int)*memcsize,&hm4);
-memdata=(char*)iniMshare("/data.mem",memdsize,&hm2);
+memcode=(int*)iniMshare(shmn(3),sizeof(int)*memcsize,&hm4);
+memdata=(char*)iniMshare(shmn(2),memdsize,&hm2);
+if (shmbad(memcode)||shmbad(memdata)) { printf("shared memory failed\n");return 0; }
 
 // tokenize includes
 for (int i=0;i<cntstacki;i++) {
@@ -1773,12 +1799,50 @@ signal(SIGABRT,termabrt);
 #endif
 
 /////////////////////////////////////////////////////////////
+//---- DEBUG PROTOCOL (the debugger side is r3/d4/infodebug.r3)
+// Every word of the shared struct has ONE writer, so no update can be lost:
+//  vminfo  (only the debugger writes) : cmd(8) | seq(16)<<8 | debugger beat(40)<<24
+//          cmd: 0 stop, 1 play, 2 step, 3 step over, 5 step out, 0xfe end. A new command = new cmd or seq.
+//  vmstate (only the vm writes)       : mode(8) | error(24)<<8 | vm beat(16)<<32 | ack seq(16)<<48
+//          mode: 0 stopped, 1 playing, 2/4 stepping, 0xfe ended. The error stays until the next command.
+// The vm leaves by itself if the debugger stops beating (30 s, or 120 s if it never did).
+static volatile int vmmode=0;
+static volatile int vmerr=0;
+static volatile int vminstep=0;		// inside stepr3 (for the ip of an error)
+static int vmack=0,vmbeat=0;
+
+static void publish(void)
+{
+*(volatile __int64*)&vmstate=((__int64)(vmack&0xffff)<<48)|((__int64)(vmbeat&0xffff)<<32)
+	|((__int64)(vmerr&0xffffff)<<8)|(__int64)(vmmode&0xff);
+}
+
+static __int64 nowms(void)
+{
+#ifdef _WIN32
+return (__int64)GetTickCount64();
+#else
+struct timespec ts;
+clock_gettime(CLOCK_MONOTONIC,&ts);
+return (__int64)ts.tv_sec*1000+ts.tv_nsec/1000000;
+#endif
+}
+
 #ifdef _WIN32
 
+// no way back from here on windows: the error is published and it waits for the debugger to end it
 LONG WINAPI error_filter(PEXCEPTION_POINTERS pExInfo) {
     DWORD code = pExInfo->ExceptionRecord->ExceptionCode;
-	vmstate=(code<<8)|0; //error->stop
-	while ((vmstate&0xff)!=0xfe) { Sleep(1000); } // espera senial
+	volatile __int64 *cw=(volatile __int64*)&vminfo;
+	__int64 lastb=*cw>>24,tb=nowms();
+	vmerr=(int)(code&0xffffff);vmmode=0;publish();
+	for (;;) {
+		__int64 c=*cw;
+		if ((c&0xff)==0xfe) break;
+		if ((c>>24)!=lastb) { lastb=c>>24;tb=nowms(); } else if (nowms()-tb>30000) break;
+		vmbeat++;publish();
+		Sleep(50);
+		}
 	termreset();	// terminal back to its state, after the debugger is done
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -1788,13 +1852,16 @@ void uninstall_handler() { SetUnhandledExceptionFilter(termcrash); }
 
 #else  // Linux/Unix
 
+// A signal inside the vm does not end it: it is published as an error and the vm goes back to its loop
+// (stopped), so the debugger can still look at it and step. sigsetjmp is in playr3.
+static sigjmp_buf vmjmp;
+static volatile int vmjmpok=0;
+
 void error_handler(int sig) {
-    int code= (int)(uintptr_t)sig;
-    vmstate=(code<<8)|0; //error->stop
-    while ((vmstate&0xff)!=0xfe) { usleep(100000); } // espera senial
-    termreset();  // terminal back to its state, after the debugger is done
-    signal(sig, SIG_DFL);  // Restaura por defecto
-    raise(sig);  // Re-lanza
+	if (vmjmpok) { vmerr=sig;siglongjmp(vmjmp,1); }
+	termreset();  // not in the vm loop: restore the terminal and die with the same signal
+	signal(sig, SIG_DFL);
+	raise(sig);
 }
 
 static const int errsigs[]={SIGABRT,SIGBUS,SIGFPE,SIGILL,SIGSEGV,SIGPIPE};
@@ -1806,11 +1873,10 @@ void install_handler() {
     sigemptyset(&sa.sa_mask);
     sa.sa_flags=SA_ONSTACK;  // runs also if the stack of the vm is the problem
     for (unsigned i=0;i<sizeof(errsigs)/sizeof(errsigs[0]);i++) sigaction(errsigs[i],&sa,NULL);
-//        signal(SIGTERM, error_handler);  // Terminacion (kill): termsig restores the terminal and ends
-// Opcional: signal(SIGINT, error_handler);  // Ctrl+C (descomenta si quieres)
 }
 
 void uninstall_handler() {
+    vmjmpok=0;
     for (unsigned i=0;i<sizeof(errsigs)/sizeof(errsigs[0]);i++) signal(errsigs[i],SIG_DFL);
     termsignals();  // not SIG_DFL alone: the terminal stays protected until the end
 }
@@ -1821,56 +1887,98 @@ int *breakpoint;
 
 static void checkbreakpoint(void) {
 int *bp=breakpoint;
-while (*bp!=0) {
-	if (ip==*bp) { vmstate=0x0; } //breakpoint
-	bp++;
+for (int i=0;i<16 && bp[i]!=0;i++) {	// bp.mem has 16 ints
+	if (ip==bp[i]) { vmmode=0; } //breakpoint
 	}
 }
 
+// errors stop the vm and stay published until the next command; ip goes to the instruction that failed
 static inline void checkr3(void){
-if (NOS<(&datastack[0])) { vmstate=0x10000; }// undeflow
-if (NOS>(&datastack[126])) { vmstate=0x20000; }// overflow
+// the arrays have 252 cells each: the check is at the end, not at the middle (it was 126)
+if (NOS<(&datastack[0])) { vmerr=0x100;vmmode=0;ip--; }	// data underflow
+else if (NOS>(&datastack[248])) { vmerr=0x200;vmmode=0;ip--; }	// data overflow
+else if (RTOS<(&retstack[4])) { vmerr=0x300;vmmode=0;ip--; }	// return stack overflow
+else if (RTOS>(&retstack[252])) { vmerr=0x400;vmmode=0;ip--; }	// return stack underflow
 checkbreakpoint();
 }
 
+// state of playr3 is global: it must survive the siglongjmp
+static __int64 *vmRS=NULL;
+static __int64 vmlastcmd=0,vmlastb=0,vmtb=0;
+static unsigned vmtick=0;
+
+// the debugger beats in vminfo; no beat for 30 s (120 s if it never beat) = it is gone
+static int vmgone=0;	// the debugger is gone: nobody else will remove the shared objects
+static int vmorphan(__int64 c)
+{
+__int64 b=c>>24,now=nowms();
+if (b!=vmlastb) { vmlastb=b;vmtb=now;return 0; }
+if (now-vmtb>(vmlastb?30000:120000)) { vmgone=1;return 1; }
+return 0;
+}
+
 void playr3(void) {
-__int64 *RS;
-while ((vmstate&0xff)!=0xfe) {
-	switch(vmstate&0xff) {
-	case 0: // stop state
-#ifdef _WIN32
-	    Sleep(100);
-#else
-	    usleep(100000);
+volatile __int64 *cw=(volatile __int64*)&vminfo;
+vmmode=0;vmerr=0;vmack=0;publish();
+vmtb=nowms();
+#ifndef _WIN32
+if (sigsetjmp(vmjmp,1)) {		// back from a signal inside the vm
+	if (vminstep) { vminstep=0;ip--; }
+	vmmode=0;publish();
+	}
+vmjmpok=1;
 #endif
-		break;
+for (;;) {
+	__int64 c=*cw;
+	if (((c^vmlastcmd)&0xffffff)!=0) {		// new command
+		vmlastcmd=c;
+		vmack=(int)((c>>8)&0xffff);
+		vmerr=0;
+		switch ((int)(c&0xff)) {
+			case 1:vmmode=1;break;
+			case 2:vmmode=2;break;
+			case 3:vmRS=RTOS;vmmode=4;break;		// over step
+			case 5:vmRS=RTOS+1;vmmode=4;break;		// up step
+			case 0xfe:vmmode=0xfe;publish();return;
+			default:vmmode=0;break;				// 0 stop
+			}
+		publish();
+		}
+	switch (vmmode) {
 	case 1: // play state
-		if (ip==0) { vmstate=0xfe;return; }
-		stepr3();checkr3();
+		if (ip==0) { vmmode=0xfe;publish();return; }
+		vminstep=1;stepr3();vminstep=0;checkr3();
+		if (vmmode!=1) publish();
+		else if ((++vmtick&0xffff)==0) {
+			vmbeat++;publish();
+			if (vmorphan(*cw)) { vmmode=0xfe;publish();return; }	// also while playing
+			}
 		break;
 	case 2: //step
-		if (ip==0) { vmstate=0xfe;return; }
-		stepr3();checkr3();
-		vmstate=0;
+		if (ip==0) { vmmode=0xfe;publish();return; }
+		vminstep=1;stepr3();vminstep=0;checkr3();
+		if (vmmode==2) vmmode=0;
+		publish();
 		break;
-	case 3: //over step
-		RS=RTOS;
-		vmstate=4;
-	case 4: // step state
-		if (ip==0) { vmstate=0xfe;return; }
-		stepr3();checkr3();
-		if (RS<=RTOS) vmstate=0;
+	case 4: // over/up step
+		if (ip==0) { vmmode=0xfe;publish();return; }
+		vminstep=1;stepr3();vminstep=0;checkr3();
+		if (vmmode==4 && vmRS<=RTOS) vmmode=0;
+		if (vmmode!=4) publish();
 		break;
-	case 5: // up step
-		RS=RTOS+1;
-		vmstate=4;
+	default: // stop state
+#ifdef _WIN32
+		Sleep(5);
+#else
+		usleep(5000);
+#endif
+		vmbeat++;publish();
+		if (vmorphan(c)) { vmmode=0xfe;publish();return; }	// the debugger is gone
 		break;
 		}
 	}
 }
 
-////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////
 int main(int argc, char* argv[])
 {
 terminit();
@@ -1880,28 +1988,54 @@ if (argc>1)
 	filename=argv[1];
 else
 	filename=(char*)"main.r3";
+
+if (argc>2) {	// session token: letters and digits only (shared object names)
+	static char sess[17];
+	int n=0;
+	for (char *t=argv[2];*t && n<16;t++)
+		if ((*t>='0'&&*t<='9')||(*t>='a'&&*t<='z')||(*t>='A'&&*t<='Z')) sess[n++]=*t;
+	sess[n]=0;
+	if (n) shmsess=sess;
+	}
+
+#ifdef _WIN32
+_mkdir("mem");
+#else
+mkdir("mem",0777);
+#endif
+shmclean();		// start from zero, with nothing of a previous run
+
 if (!r3compile(filename)) return -1;
 
-vm=(VirtualMachine*)iniMshare("/debug.mem",4096,&hm1);
-breakpoint=(int*)iniMshare("/bp.mem",64,&hm3); // 16 ints
+vm=(VirtualMachine*)iniMshare(shmn(0),4096,&hm1);
+breakpoint=(int*)iniMshare(shmn(1),64,&hm3); // 16 ints
+if (shmbad(vm)||shmbad(breakpoint)) { printf("shared memory failed\n");shmclean();return -1; }
+memset((void*)vm,0,4096);
+memset((void*)breakpoint,0,64);
+
+// the vm is ready BEFORE the debugger can see the info files: it never reads an old state
+startr3(boot);
+vmmode=0;vmerr=0;vmack=0;vmbeat=0;publish();
 
 saveimagen("mem/r3code.mem");
-savedicc("mem/r3dicc.mem");
+savedicc("mem/r3dicc.tmp");		// r3dicc.mem is the "ready" signal: it appears complete or not at all
+remove("mem/r3dicc.mem");
+rename("mem/r3dicc.tmp","mem/r3dicc.mem");
 
 freesrc();
 install_handler();
 ////////// RUN /////////////
-startr3(boot);
-*breakpoint=0;	// empty breakpoinr
-vmstate=0;		// start waiting
 playr3();
 uninstall_handler();
 ////////// RUN /////////////
-vmstate=0xfe;
+vmmode=0xfe;publish();
 
 endMshare((void*)breakpoint,64,&hm3);
 endMshare((void*)vm,4096,&hm1);
 endMshare((void*)memcode,sizeof(int)*memcsize,&hm4);
 endMshare((void*)memdata,memdsize,&hm2);
+// no shm_unlink here: the debugger may still be connecting and has to see the end (it unlinks them),
+// except when the debugger is gone
+if (vmgone) shmclean();
 return 0;
 }
