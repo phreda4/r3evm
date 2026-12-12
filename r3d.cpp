@@ -1608,6 +1608,170 @@ for (int i=0;i<cntdicc;i++) {
 fclose(file);
 }
 
+//----------------------
+/*---TERMINAL STATE-----*/
+//----------------------
+// console.r3 changes the terminal (raw mode, mouse, alternate screen...). Whatever way the process ends,
+// the terminal has to go back to the state it had at start. atexit() only covers exit() or the end of main:
+// a crash of the vm, kill, hangup or broken pipe end the process without it.
+// terminit() has to be the first call of main(). Everything here is outside of the vm and its runner.
+#include <signal.h>
+
+// harmless if they were not active: mouse off, leave alternate screen, scroll region, attributes, cursor shape and visible
+static const char termseq[]="\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[r\x1b[0m\x1b[0 q\x1b[?25h";
+
+#if defined(__linux__) || defined(__APPLE__) || defined(__HAIKU__)
+#include <termios.h>
+
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
+
+// The vm does not check its stacks (stack[256]) nor the addresses it reads and writes, and a program with a bug
+// can overwrite any global. So the original termios is not kept in a global: it is in a page that is
+// read only after the start, at the beginning of the memory of the signal stack. The kernel keeps where that
+// stack is (sigaltstack), a program can not change it by mistake.
+// sigaltstack is per thread: a thread without it (a library thread, exit() from another thread) uses termgl.
+#define TERMPAGE 16384			// state (read only), then the stack of the handlers
+#define TERMSTACK 65536
+#define TERMMAGIC 0x7e57a7e1
+
+struct termstate { unsigned int magic; struct termios t; };
+
+static const struct termstate *termgl=NULL;
+
+static const struct termstate *termget(void)
+{
+stack_t st;
+const struct termstate *ts;
+if (sigaltstack(NULL,&st)==0 && st.ss_sp!=NULL && st.ss_size==TERMSTACK) {
+	ts=(const struct termstate*)((char*)st.ss_sp-TERMPAGE);
+	if (ts->magic==TERMMAGIC) return ts;
+	}
+ts=termgl;
+return (ts && ts->magic==TERMMAGIC)?ts:NULL;
+}
+
+static int termsame(const struct termios *a,const struct termios *b)
+{
+return a->c_iflag==b->c_iflag && a->c_oflag==b->c_oflag && a->c_cflag==b->c_cflag && a->c_lflag==b->c_lflag
+	&& a->c_cc[VMIN]==b->c_cc[VMIN] && a->c_cc[VTIME]==b->c_cc[VTIME];
+}
+
+// only async-signal-safe calls, it is also called from the signal handler
+static void termreset(void)
+{
+struct termios cur;
+const struct termstate *ts=termget();
+if (!ts) return;
+if (tcgetattr(STDIN_FILENO,&cur)!=0) return;			// stdin is not a terminal (anymore)
+if (termsame(&cur,&ts->t)) return;						// nothing changed
+pid_t fg=tcgetpgrp(STDIN_FILENO);
+if (fg>0 && fg!=getpgrp()) return;						// background job: tcsetattr would stop it (SIGTTOU); fg<0: not our controlling terminal, go on
+if (tcgetattr(STDOUT_FILENO,&cur)==0) {					// the visible state too, if the output is the terminal
+	ssize_t r=write(STDOUT_FILENO,termseq,sizeof(termseq)-1);(void)r;
+	}
+tcsetattr(STDIN_FILENO,TCSANOW,&ts->t);					// TCSANOW: it never waits
+}
+
+// normal exit: the output buffered by the vm goes first, so it can not come after the restore
+static void termatexit(void) { fflush(stdout); termreset(); }
+
+// restore, then die with the same signal (same exit status and core)
+static void termsig(int sig)
+{
+termreset();
+raise(sig);		// the handler is reset (SA_RESETHAND): it is delivered when this returns
+}
+
+// the handlers of termsig for the signals that end the process (the ones that are ignored stay ignored)
+static void termsignals(void)
+{
+static const int sigs[]={SIGSEGV,SIGBUS,SIGFPE,SIGILL,SIGABRT,SIGTERM,SIGHUP,SIGINT,SIGQUIT,SIGPIPE};
+struct sigaction sa,old;
+memset(&sa,0,sizeof(sa));
+sa.sa_handler=termsig;
+sigemptyset(&sa.sa_mask);
+sa.sa_flags=SA_RESETHAND|SA_ONSTACK;
+for (unsigned i=0;i<sizeof(sigs)/sizeof(sigs[0]);i++) {
+	if (sigaction(sigs[i],NULL,&old)==0 && old.sa_handler==SIG_IGN) continue;
+	sigaction(sigs[i],&sa,NULL);
+	}
+}
+
+void terminit(void)
+{
+struct termios t;
+if (tcgetattr(STDIN_FILENO,&t)!=0) return;				// no terminal, nothing to protect
+char *mem=(char*)mmap(NULL,TERMPAGE+TERMSTACK,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+if (mem==(char*)MAP_FAILED) return;
+struct termstate *ts=(struct termstate*)mem;
+ts->magic=TERMMAGIC;ts->t=t;
+mprotect(mem,TERMPAGE,PROT_READ);						// from here the state can not be written
+termgl=ts;
+stack_t ss;
+ss.ss_sp=mem+TERMPAGE;ss.ss_size=TERMSTACK;ss.ss_flags=0;
+sigaltstack(&ss,NULL);									// if it fails the handlers run on the normal stack
+atexit(termatexit);
+termsignals();
+}
+
+#else	// _WIN32
+
+// The console modes belong to the console window, not to the process: whatever r3.exe leaves changed
+// (VT input, mouse input, quick edit off, code page 65001) stays in the cmd or powershell that started it.
+// NOT COMPILED NOR TESTED on windows.
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+
+static DWORD winmode[2];		// 0 input, 1 output
+static int winok[2];			// the handle is a console and its mode was saved
+static UINT wincp[2];
+static int wincps=0;
+
+static void termreset(void)
+{
+HANDLE hi=GetStdHandle(STD_INPUT_HANDLE),ho=GetStdHandle(STD_OUTPUT_HANDLE);
+DWORD ci,co,w;
+int changed=0;
+if (winok[0] && GetConsoleMode(hi,&ci) && ci!=winmode[0]) changed=1;
+if (winok[1] && GetConsoleMode(ho,&co) && co!=winmode[1]) changed=1;
+// the visible state first, while the vt output is still on
+if (changed && winok[1] && GetConsoleMode(ho,&co) && (co&ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+	WriteFile(ho,termseq,sizeof(termseq)-1,&w,NULL);
+if (winok[0]) SetConsoleMode(hi,winmode[0]);
+if (winok[1]) SetConsoleMode(ho,winmode[1]);
+if (wincps) { SetConsoleCP(wincp[0]);SetConsoleOutputCP(wincp[1]); }
+}
+
+static void termatexit(void) { fflush(stdout); termreset(); }
+
+// ctrl+c, ctrl+break, closing the window, logoff, shutdown: FALSE = the default handler goes on and ends the process
+static BOOL WINAPI termctrl(DWORD type) { termreset(); return FALSE; }
+
+// crash (access violation, division by zero...): restore, and the system goes on with its normal handling
+static LONG WINAPI termcrash(EXCEPTION_POINTERS *e) { termreset(); return EXCEPTION_CONTINUE_SEARCH; }
+
+// abort() does not go through the exception filter
+static void termabrt(int sig) { termreset(); signal(sig,SIG_DFL); raise(sig); }
+
+void terminit(void)
+{
+winok[0]=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&winmode[0])!=0;
+winok[1]=GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&winmode[1])!=0;
+wincp[0]=GetConsoleCP();
+wincp[1]=GetConsoleOutputCP();
+wincps=(wincp[0]!=0 && wincp[1]!=0);
+if (!winok[0] && !winok[1] && !wincps) return;			// no console to protect
+atexit(termatexit);
+SetConsoleCtrlHandler(termctrl,TRUE);
+SetUnhandledExceptionFilter(termcrash);
+signal(SIGABRT,termabrt);
+}
+
+#endif
+
 /////////////////////////////////////////////////////////////
 #ifdef _WIN32
 
@@ -1615,11 +1779,12 @@ LONG WINAPI error_filter(PEXCEPTION_POINTERS pExInfo) {
     DWORD code = pExInfo->ExceptionRecord->ExceptionCode;
 	vmstate=(code<<8)|0; //error->stop
 	while ((vmstate&0xff)!=0xfe) { Sleep(1000); } // espera senial
+	termreset();	// terminal back to its state, after the debugger is done
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
 void install_handler() { SetUnhandledExceptionFilter(error_filter); }
-void uninstall_handler() { SetUnhandledExceptionFilter(NULL); }
+void uninstall_handler() { SetUnhandledExceptionFilter(termcrash); }
 
 #else  // Linux/Unix
 
@@ -1627,30 +1792,27 @@ void error_handler(int sig) {
     int code= (int)(uintptr_t)sig;
     vmstate=(code<<8)|0; //error->stop
     while ((vmstate&0xff)!=0xfe) { usleep(100000); } // espera senial
+    termreset();  // terminal back to its state, after the debugger is done
     signal(sig, SIG_DFL);  // Restaura por defecto
     raise(sig);  // Re-lanza
 }
 
+static const int errsigs[]={SIGABRT,SIGBUS,SIGFPE,SIGILL,SIGSEGV,SIGPIPE};
+
 void install_handler() {
-    signal(SIGABRT, error_handler);  // Abort (ej. assert fallido)
-    signal(SIGBUS, error_handler);   // Error de bus (acceso memoria inválido)
-    signal(SIGFPE, error_handler);   // Error punto flotante (div/0, overflow)
-    signal(SIGILL, error_handler);   // Instrucción ilegal
-    signal(SIGSEGV, error_handler);  // Violación segmento (null ptr, etc.)
-    signal(SIGPIPE, error_handler);  // Broken pipe (escritura a socket cerrado)
-//        signal(SIGTERM, error_handler);  // Terminación (kill)
+    struct sigaction sa;
+    memset(&sa,0,sizeof(sa));
+    sa.sa_handler=error_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags=SA_ONSTACK;  // runs also if the stack of the vm is the problem
+    for (unsigned i=0;i<sizeof(errsigs)/sizeof(errsigs[0]);i++) sigaction(errsigs[i],&sa,NULL);
+//        signal(SIGTERM, error_handler);  // Terminacion (kill): termsig restores the terminal and ends
 // Opcional: signal(SIGINT, error_handler);  // Ctrl+C (descomenta si quieres)
 }
 
 void uninstall_handler() {
-    signal(SIGABRT, SIG_DFL);
-    signal(SIGBUS, SIG_DFL);
-    signal(SIGFPE, SIG_DFL);
-    signal(SIGILL, SIG_DFL);
-    signal(SIGSEGV, SIG_DFL);
-    signal(SIGPIPE, SIG_DFL);
-//        signal(SIGTERM, SIG_DFL);
-// Opcional: signal(SIGINT, SIG_DFL);
+    for (unsigned i=0;i<sizeof(errsigs)/sizeof(errsigs[0]);i++) signal(errsigs[i],SIG_DFL);
+    termsignals();  // not SIG_DFL alone: the terminal stays protected until the end
 }
 
 #endif
@@ -1711,6 +1873,8 @@ while ((vmstate&0xff)!=0xfe) {
 ////////////////////////////////////////////////////////////////////////////
 int main(int argc, char* argv[])
 {
+terminit();
+
 char *filename;
 if (argc>1)
 	filename=argv[1];
