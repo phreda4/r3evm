@@ -1030,9 +1030,10 @@ return;
 // Compile code in file
 int r3compile(char *name) 
 {
-printf("\r\nr3vm - PHREDA\r\n");
-printf("compile:%s...",name);
-
+#ifdef DEBUG
+fprintf(stderr,"\r\nr3vm - PHREDA\r\n");
+fprintf(stderr,"compile:%s...",name);
+#endif
 char *sourcecode;
 
 strcpy(path,name);// para ^. ahora pone el path del codigo origen
@@ -1082,9 +1083,10 @@ if (!r3token(sourcecode)) {
 
 //dumpdicc();
 //dumpcode();
-
-printf(" ok.\r\n");
-printf("inc:%d - words:%d - code:%dKb - data:%dKb\r\n\r\n",cntincludes,cntdicc,memc>>8,memd>>10);
+#ifdef DEBUG
+fprintf(stderr," ok.\r\n");
+fprintf(stderr,"inc:%d - words:%d - code:%dKb - data:%dKb\r\n\r\n",cntincludes,cntdicc,memc>>8,memd>>10)
+#endif
 freeinc();
 free(sourcecode);
 return -1;

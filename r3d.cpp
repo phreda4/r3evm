@@ -37,7 +37,7 @@ typedef uint64_t __uint64;
 typedef uint32_t __uint32;
 typedef uint16_t __uint16;
 
-int hm1,hm2,hm3,hm4;
+int hm1,hm2,hm3,hm4,hm5;
 
 void *iniMshare(const char *fn, int size, int *h) {
 *h = shm_open(fn, O_CREAT | O_RDWR, 0666);
@@ -61,7 +61,7 @@ typedef unsigned __int64 __uint64;
 typedef unsigned __int32 __uint32;
 typedef unsigned __int16 __uint16;
 
-HANDLE hm1,hm2,hm3,hm4;
+HANDLE hm1,hm2,hm3,hm4,hm5;
 
 void *iniMshare(const char *fn,int size,HANDLE *h) {
 *h=OpenFileMappingA(FILE_MAP_ALL_ACCESS,NULL,fn);
@@ -81,12 +81,12 @@ CloseHandle(*h);
 
 // names of the shared objects. With a session token (argv[2], given by the debugger) the names
 // are unique per session, so an old or orphan r3d can not share them with a new one.
-//  0 debug  1 bp  2 data  3 code
+//  0 debug  1 bp  2 data  3 code  4 hist
 static const char *shmsess=NULL;
-static char shmbuf[4][64];
+static char shmbuf[5][64];
 static const char *shmn(int i)
 {
-static const char *b[4]={"debug","bp","data","code"};
+static const char *b[5]={"debug","bp","data","code","hist"};
 if (shmsess) snprintf(shmbuf[i],64,"/%s.%s.mem",b[i],shmsess);
 else snprintf(shmbuf[i],64,"/%s.mem",b[i]);
 return shmbuf[i];
@@ -98,7 +98,7 @@ static void shmclean(void) { }			// named mappings die with the last handle
 #else
 static int shmbad(void *p) { return p==MAP_FAILED; }
 // the objects of a previous run (any state, any size) are removed: every run starts from zero
-static void shmclean(void) { for (int i=0;i<4;i++) shm_unlink(shmn(i)); }
+static void shmclean(void) { for (int i=0;i<5;i++) shm_unlink(shmn(i)); }
 #endif
 
 //--- this memory is shared for debugging
@@ -1141,9 +1141,10 @@ char *sourcecode;
 // Compile code in file
 int r3compile(char *name)
 {
-printf("\nr3debug - PHREDA\n");
-printf("compile:%s...",name);
-
+#ifdef DEBUG
+fprintf(stderr,"\nr3debug - PHREDA\n");
+fprintf(stderr,"compile:%s...",name);
+#endif
 strcpy(path,name);// para ^. ahora pone el path del codigo origen
 char *aa=path+strlen(path);
 while (path<aa) { if (*aa=='/'||*aa=='\\') { *aa=0;break; } aa--; }
@@ -1802,17 +1803,25 @@ signal(SIGABRT,termabrt);
 //---- DEBUG PROTOCOL (the debugger side is r3/d4/infodebug.r3)
 // Every word of the shared struct has ONE writer, so no update can be lost:
 //  vminfo  (only the debugger writes) : cmd(8) | seq(16)<<8 | debugger beat(40)<<24
-//          cmd: 0 stop, 1 play, 2 step, 3 step over, 5 step out, 0xfe end. A new command = new cmd or seq.
+//          cmd: 0 stop, 1 play, 2 step, 3 step over, 5 step out, 6 restart, 0xfe end. A new command = new cmd or seq.
 //  vmstate (only the vm writes)       : mode(8) | error(24)<<8 | vm beat(16)<<32 | ack seq(16)<<48
-//          mode: 0 stopped, 1 playing, 2/4 stepping, 0xfe ended. The error stays until the next command.
+//          mode: 0 stopped, 1 playing, 2/4 stepping, 0xfe ended (the vm stays: restart or end). The error stays until the next command.
 // The vm leaves by itself if the debugger stops beating (30 s, or 120 s if it never did).
 static volatile int vmmode=0;
 static volatile int vmerr=0;
 static volatile int vminstep=0;		// inside stepr3 (for the ip of an error)
 static int vmack=0,vmbeat=0;
 
+// history of the last instructions: shared object "hist" = count (qword) + ring of HISTMAX ints (ip)
+#define HISTMAX 256
+#define HISTSIZE (8+HISTMAX*4)
+static __int64 *histcnt=NULL;		// total of recorded steps (published with the state)
+static int *histring=NULL;
+static __int64 histn=0;
+
 static void publish(void)
 {
+if (histcnt) *(volatile __int64*)histcnt=histn;
 *(volatile __int64*)&vmstate=((__int64)(vmack&0xffff)<<48)|((__int64)(vmbeat&0xffff)<<32)
 	|((__int64)(vmerr&0xffffff)<<8)|(__int64)(vmmode&0xff);
 }
@@ -1885,9 +1894,10 @@ void uninstall_handler() {
 
 int *breakpoint;
 
+#define BPMAX 256			// ints in bp.mem (1024 bytes); the list ends with a 0
 static void checkbreakpoint(void) {
 int *bp=breakpoint;
-for (int i=0;i<16 && bp[i]!=0;i++) {	// bp.mem has 16 ints
+for (int i=0;i<BPMAX && bp[i]!=0;i++) {
 	if (ip==bp[i]) { vmmode=0; } //breakpoint
 	}
 }
@@ -1904,6 +1914,7 @@ checkbreakpoint();
 
 // state of playr3 is global: it must survive the siglongjmp
 static __int64 *vmRS=NULL;
+static char *initdata=NULL;		// copy of the data memory at the start: restart goes back to it
 static __int64 vmlastcmd=0,vmlastb=0,vmtb=0;
 static unsigned vmtick=0;
 
@@ -1934,11 +1945,15 @@ for (;;) {
 		vmlastcmd=c;
 		vmack=(int)((c>>8)&0xffff);
 		vmerr=0;
-		switch ((int)(c&0xff)) {
+		if (vmmode==0xfe && (c&0xff)!=6 && (c&0xff)!=0xfe) publish();	// ended: only restart or end
+		else switch ((int)(c&0xff)) {
 			case 1:vmmode=1;break;
 			case 2:vmmode=2;break;
 			case 3:vmRS=RTOS;vmmode=4;break;		// over step
 			case 5:vmRS=RTOS+1;vmmode=4;break;		// up step
+			case 6:									// restart: data memory and vm as at the start
+				if (initdata) memcpy(memdata,initdata,memdsize);
+				startr3(boot);histn=0;vmmode=0;break;
 			case 0xfe:vmmode=0xfe;publish();return;
 			default:vmmode=0;break;				// 0 stop
 			}
@@ -1946,8 +1961,8 @@ for (;;) {
 		}
 	switch (vmmode) {
 	case 1: // play state
-		if (ip==0) { vmmode=0xfe;publish();return; }
-		vminstep=1;stepr3();vminstep=0;checkr3();
+		if (ip==0) { vmmode=0xfe;publish();break; }	// ended, it waits for restart or end
+		histring[histn&(HISTMAX-1)]=(int)ip;histn++;vminstep=1;stepr3();vminstep=0;checkr3();
 		if (vmmode!=1) publish();
 		else if ((++vmtick&0xffff)==0) {
 			vmbeat++;publish();
@@ -1955,14 +1970,14 @@ for (;;) {
 			}
 		break;
 	case 2: //step
-		if (ip==0) { vmmode=0xfe;publish();return; }
-		vminstep=1;stepr3();vminstep=0;checkr3();
+		if (ip==0) { vmmode=0xfe;publish();break; }	// ended, it waits for restart or end
+		histring[histn&(HISTMAX-1)]=(int)ip;histn++;vminstep=1;stepr3();vminstep=0;checkr3();
 		if (vmmode==2) vmmode=0;
 		publish();
 		break;
 	case 4: // over/up step
-		if (ip==0) { vmmode=0xfe;publish();return; }
-		vminstep=1;stepr3();vminstep=0;checkr3();
+		if (ip==0) { vmmode=0xfe;publish();break; }	// ended, it waits for restart or end
+		histring[histn&(HISTMAX-1)]=(int)ip;histn++;vminstep=1;stepr3();vminstep=0;checkr3();
 		if (vmmode==4 && vmRS<=RTOS) vmmode=0;
 		if (vmmode!=4) publish();
 		break;
@@ -2008,10 +2023,13 @@ shmclean();		// start from zero, with nothing of a previous run
 if (!r3compile(filename)) return -1;
 
 vm=(VirtualMachine*)iniMshare(shmn(0),4096,&hm1);
-breakpoint=(int*)iniMshare(shmn(1),64,&hm3); // 16 ints
-if (shmbad(vm)||shmbad(breakpoint)) { printf("shared memory failed\n");shmclean();return -1; }
+breakpoint=(int*)iniMshare(shmn(1),BPMAX*4,&hm3);
+histcnt=(__int64*)iniMshare(shmn(4),HISTSIZE,&hm5);
+if (shmbad(vm)||shmbad(breakpoint)||shmbad(histcnt)) { printf("shared memory failed\n");shmclean();return -1; }
 memset((void*)vm,0,4096);
-memset((void*)breakpoint,0,64);
+memset((void*)breakpoint,0,BPMAX*4);
+memset((void*)histcnt,0,HISTSIZE);
+histring=(int*)(histcnt+1);
 
 // the vm is ready BEFORE the debugger can see the info files: it never reads an old state
 startr3(boot);
@@ -2022,6 +2040,9 @@ savedicc("mem/r3dicc.tmp");		// r3dicc.mem is the "ready" signal: it appears com
 remove("mem/r3dicc.mem");
 rename("mem/r3dicc.tmp","mem/r3dicc.mem");
 
+initdata=(char*)malloc(memdsize);
+if (initdata) memcpy(initdata,memdata,memdsize);
+
 freesrc();
 install_handler();
 ////////// RUN /////////////
@@ -2030,7 +2051,8 @@ uninstall_handler();
 ////////// RUN /////////////
 vmmode=0xfe;publish();
 
-endMshare((void*)breakpoint,64,&hm3);
+endMshare((void*)breakpoint,BPMAX*4,&hm3);
+endMshare((void*)histcnt,HISTSIZE,&hm5);
 endMshare((void*)vm,4096,&hm1);
 endMshare((void*)memcode,sizeof(int)*memcsize,&hm4);
 endMshare((void*)memdata,memdsize,&hm2);
