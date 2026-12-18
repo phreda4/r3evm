@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ "**" ]
 
+permissions:
+  contents: write
+
 jobs:
   build-linux:
     name: Linux (Ubuntu)
@@ -60,3 +63,46 @@ jobs:
           path: |
             r3.exe
             r3d.exe
+
+  publish-release:
+    name: Publish Latest Release
+    needs: [ build-linux, build-macos, build-windows ]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download All Binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Replace Previous Latest Release and Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release delete latest --yes --cleanup-tag
+          fi
+          git fetch origin --prune --tags
+          if git rev-parse -q --verify "refs/tags/latest" >/dev/null 2>&1; then
+            git push origin :refs/tags/latest || true
+          fi
+
+      - name: Create Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build (${{ github.sha }})
+          body: |
+            Automated build from commit `${{ github.sha }}` on `${{ github.ref_name }}`.
+          draft: false
+          prerelease: false
+          files: |
+            release-assets/r3lin
+            release-assets/r3lind
+            release-assets/r3mac
+            release-assets/r3macd
+            release-assets/r3.exe
+            release-assets/r3d.exe
