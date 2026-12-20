@@ -1141,10 +1141,9 @@ char *sourcecode;
 // Compile code in file
 int r3compile(char *name)
 {
-#ifdef DEBUG
 fprintf(stderr,"\nr3debug - PHREDA\n");
 fprintf(stderr,"compile:%s...",name);
-#endif
+
 strcpy(path,name);// para ^. ahora pone el path del codigo origen
 char *aa=path+strlen(path);
 while (path<aa) { if (*aa=='/'||*aa=='\\') { *aa=0;break; } aa--; }
@@ -1802,8 +1801,8 @@ signal(SIGABRT,termabrt);
 /////////////////////////////////////////////////////////////
 //---- DEBUG PROTOCOL (the debugger side is r3/d4/infodebug.r3)
 // Every word of the shared struct has ONE writer, so no update can be lost:
-//  vminfo  (only the debugger writes) : cmd(8) | seq(16)<<8 | debugger beat(40)<<24
-//          cmd: 0 stop, 1 play, 2 step, 3 step over, 5 step out, 6 restart, 0xfe end. A new command = new cmd or seq.
+//  vminfo  (only the debugger writes) : cmd(8) | seq(16)<<8 | arg(24)<<24 | debugger beat(16)<<48
+//          cmd: 0 stop, 1 play, 2 step, 3 step over, 5 step out, 6 restart, 7 run arg steps, 0xfe end. A new command = new cmd or seq.
 //  vmstate (only the vm writes)       : mode(8) | error(24)<<8 | vm beat(16)<<32 | ack seq(16)<<48
 //          mode: 0 stopped, 1 playing, 2/4 stepping, 0xfe ended (the vm stays: restart or end). The error stays until the next command.
 // The vm leaves by itself if the debugger stops beating (30 s, or 120 s if it never did).
@@ -1811,6 +1810,7 @@ static volatile int vmmode=0;
 static volatile int vmerr=0;
 static volatile int vminstep=0;		// inside stepr3 (for the ip of an error)
 static int vmack=0,vmbeat=0;
+static int vmcount=0;		// steps left of a "run n steps" (0 = no limit)
 
 // history of the last instructions: shared object "hist" = count (qword) + ring of HISTMAX ints (ip)
 #define HISTMAX 256
@@ -1843,12 +1843,12 @@ return (__int64)ts.tv_sec*1000+ts.tv_nsec/1000000;
 LONG WINAPI error_filter(PEXCEPTION_POINTERS pExInfo) {
     DWORD code = pExInfo->ExceptionRecord->ExceptionCode;
 	volatile __int64 *cw=(volatile __int64*)&vminfo;
-	__int64 lastb=*cw>>24,tb=nowms();
+	__int64 lastb=*cw>>48,tb=nowms();
 	vmerr=(int)(code&0xffffff);vmmode=0;publish();
 	for (;;) {
 		__int64 c=*cw;
 		if ((c&0xff)==0xfe) break;
-		if ((c>>24)!=lastb) { lastb=c>>24;tb=nowms(); } else if (nowms()-tb>30000) break;
+		if ((c>>48)!=lastb) { lastb=c>>48;tb=nowms(); } else if (nowms()-tb>30000) break;
 		vmbeat++;publish();
 		Sleep(50);
 		}
@@ -1922,7 +1922,7 @@ static unsigned vmtick=0;
 static int vmgone=0;	// the debugger is gone: nobody else will remove the shared objects
 static int vmorphan(__int64 c)
 {
-__int64 b=c>>24,now=nowms();
+__int64 b=c>>48,now=nowms();
 if (b!=vmlastb) { vmlastb=b;vmtb=now;return 0; }
 if (now-vmtb>(vmlastb?30000:120000)) { vmgone=1;return 1; }
 return 0;
@@ -1944,10 +1944,11 @@ for (;;) {
 	if (((c^vmlastcmd)&0xffffff)!=0) {		// new command
 		vmlastcmd=c;
 		vmack=(int)((c>>8)&0xffff);
-		vmerr=0;
+		vmerr=0;vmcount=0;
 		if (vmmode==0xfe && (c&0xff)!=6 && (c&0xff)!=0xfe) publish();	// ended: only restart or end
 		else switch ((int)(c&0xff)) {
 			case 1:vmmode=1;break;
+			case 7:vmcount=(int)((c>>24)&0xffffff);vmmode=vmcount?1:0;break;	// run n steps
 			case 2:vmmode=2;break;
 			case 3:vmRS=RTOS;vmmode=4;break;		// over step
 			case 5:vmRS=RTOS+1;vmmode=4;break;		// up step
@@ -1963,6 +1964,7 @@ for (;;) {
 	case 1: // play state
 		if (ip==0) { vmmode=0xfe;publish();break; }	// ended, it waits for restart or end
 		histring[histn&(HISTMAX-1)]=(int)ip;histn++;vminstep=1;stepr3();vminstep=0;checkr3();
+		if (vmmode==1 && vmcount && --vmcount==0) vmmode=0;
 		if (vmmode!=1) publish();
 		else if ((++vmtick&0xffff)==0) {
 			vmbeat++;publish();
