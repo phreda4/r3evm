@@ -181,7 +181,9 @@ void iniA(void) { cntstacka=0; }
 void pushA(int n) { stacka[cntstacka++]=n; }
 int popA(void) { return stacka[--cntstacka]; }
 
-#define iclz(x) __builtin_clzll(x)
+// defined for 0 (the builtins are not)
+static inline int iclz(__int64 x) { return x?__builtin_clzll(x):64; }
+static inline int ictz(__int64 x) { return x?__builtin_ctzll(x):64; }
 
 // http://www.devmaster.net/articles/fixed-point-optimizations/
 static inline __int64 isqrt(__int64 value)
@@ -197,6 +199,24 @@ do {
 } while (bshft--);
 return g;
 }
+// same results as i2fp f2fp fp2f fp2i of r3/lib/math.r3 (truncation)
+static inline __int64 tofloat(__int64 x,int bias) {
+if (!x) return 0;
+unsigned long long u=x<0?0ULL-(unsigned long long)x:(unsigned long long)x;
+int sh=__builtin_clzll(u)-40;
+unsigned long long m=sh>=0?u<<sh:u>>-sh;
+return (x<0?0x80000000LL:0)|((long long)(bias-sh)<<23)|(m&0x7fffff);
+}
+static inline __int64 fromfloat(__int64 f,int frac) {
+int e=(f>>23)&0xff;
+if (!e) return 0;				// zero and denormals
+__int64 m=(f&0x7fffff)|0x800000;
+int sh=e-150+frac;
+if (sh>39) sh=39;				// saturate: too big, inf, nan
+m=sh>=0?m<<sh:(sh>-64?m>>-sh:0);
+return (f&0x80000000)?-m:m;		// bit 31: sign extended or not
+}
+
 //----- internal tokens, replace 8 first names
 const char *r3asm[]={
 ";","LIT1","ADR","CALL","VAR"
@@ -215,7 +235,8 @@ const char *r3bas[]={
 "+","-","*","/",
 "<<",">>",">>>",
 "MOD","/MOD","*/","*>>","<</",
-"NOT","NEG","ABS","SQRT","CLZ",
+"NOT","NEG","ABS","SQRT","CLZ","CTZ","MIN","MAX",
+"I2FP","F2FP","FP2I","FP2F",
 "@","C@","W@","D@",
 "@+","C@+","W@+","D@+",
 "!","C!","W!","D!",
@@ -251,6 +272,8 @@ const char *r3bas[]={
 "*>>_L","<</_L",
 "*>>16_L","<<16/_L",
 "*>>16","<<16/",
+"MIN_L","MAX_L",
+"DROP_L","DROP_V","+_V","0!",
 "<?_L",">?_L","=?_L",">=?_L","<=?_L","<>?_L","AN?_L","NA?_L",
 "<<>>_",">>AND_",
 "+@_","+C@_","+W@_","+D@_",
@@ -273,78 +296,6 @@ const char *r3bas[]={
 #endif
 };
 
-//------ enumaration for table jump
-enum {
-FIN,LIT,ADR,CALL,VAR,
-EX,
-ZIF,UIF,PIF,NIF,
-IFL,IFG,IFE,IFGE,IFLE,IFNE,IFAND,IFNAND,IFBT,
-DUP,DROP,OVER,PICK2,PICK3,PICK4,SWAP,NIP,
-ROT,MROT,DUP2,DROP2,DROP3,DROP4,OVER2,SWAP2,
-TOR,RFROM,ERRE,
-AND,OR,XOR,NAND,
-ADD,SUB,MUL,DIV,
-SHL,SHR,SHR0,
-MOD,DIVMOD,MULDIV,MULSHR,CDIVSH,
-NOT,NEG,ABS,CSQRT,CLZ,
-FECH,CFECH,WFECH,DFECH,
-FECHPLUS,CFECHPLUS,WFECHPLUS,DFECHPLUS,
-STOR,CSTOR,WSTOR,DSTOR,
-STOREPLUS,CSTOREPLUS,WSTOREPLUS,DSTOREPLUS,
-INCSTOR,CINCSTOR,WINCSTOR,DINCSTOR,
-TOA,ATO,AA,
-AF,AS,AFA,ASA,
-CAF,CAS,CAFA,CASA,
-DAF,DAS,DAFA,DASA,
-TOB,BTO,BA,
-BF,BS,BFA,BSA,
-CBF,CBS,CBFA,CBSA,
-DBF,DBS,DBFA,DBSA,
-SAVEAB,LOADBA,
-MOVED,MOVEA,FILL,
-CMOVED,CMOVEA,CFILL,
-DMOVED,DMOVEA,DFILL,
-MEM,
-LOADLIB,GETPROCA,
-SYSCALL0,SYSCALL1,SYSCALL2,SYSCALL3,SYSCALL4,SYSCALL5,
-SYSCALL6,SYSCALL7,SYSCALL8,SYSCALL9,SYSCALL10,
-//DOT,DOTS,
-//ENDWORD, // !! cut the dicc !!!
-JMP,JMPR,LIT2,LIT3,LITF,	// internal
-AND1,OR1,XOR1,NAND1,		// OPTIMIZATION WORDS
-ADD1,SUB1,MUL1,DIV1,
-SHL1,SHR1,SHR01,
-MOD1,DIVMOD1,MULDIV1,
-MULSHR1,CDIVSH1,
-MULSHR2,CDIVSH2,
-MULSHR3,CDIVSH3,
-IFL1,IFG1,IFE1,IFGE1,IFLE1,IFNE1,IFAND1,IFNAND1,
-SHLR,SHLAR,
-FECHa,CFECHa,WFECHa,DFECHa,
-STORa,CSTORa,WSTORa,DSTORa,
-FECH1,FECH2,FECH3,
-CFECH1,CFECH2,CFECH3,
-WFECH1,WFECH2,WFECH3,
-DFECH1,DFECH2,DFECH3,
-STOR1,STOR2,STOR3,
-CSTOR1,CSTOR2,CSTOR3,
-WSTOR1,WSTOR2,WSTOR3,
-DSTOR1,DSTOR2,DSTOR3,
-AA1,BA1,
-
-AFECH,ACFECH,AWFECH,ADFECH,
-AFECHPLUS,ACFECHPLUS,AWFECHPLUS,ADFECHPLUS,
-ASTOR,ACSTOR,AWSTOR,ADSTOR,
-ASTOREPLUS,ACSTOREPLUS,AWSTOREPLUS,ADSTOREPLUS,
-AINCSTOR,ACINCSTOR,AWINCSTOR,ADINCSTOR,
-
-VFECH,VCFECH,VWFECH,VDFECH,
-VFECHPLUS,VCFECHPLUS,VWFECHPLUS,VDFECHPLUS,
-VSTOR,VCSTOR,VWSTOR,VDSTOR,
-VSTOREPLUS,VCSTOREPLUS,VWSTOREPLUS,VDSTOREPLUS,
-VINCSTOR,VCINCSTOR,VWINCSTOR,VDINCSTOR
-
-};
 
 //////////////////////////////////////
 // DEBUG -- remove when all work ok
@@ -408,6 +359,83 @@ for(int i=0;i<cntdicc;i++) {
 }
 
 #endif
+
+//------ enumaration for table jump
+enum {
+FIN,LIT,ADR,CALL,VAR,
+EX,
+ZIF,UIF,PIF,NIF,
+IFL,IFG,IFE,IFGE,IFLE,IFNE,IFAND,IFNAND,IFBT,
+DUP,DROP,OVER,PICK2,PICK3,PICK4,SWAP,NIP,
+ROT,MROT,DUP2,DROP2,DROP3,DROP4,OVER2,SWAP2,
+TOR,RFROM,ERRE,
+AND,OR,XOR,NAND,
+ADD,SUB,MUL,DIV,
+SHL,SHR,SHR0,
+MOD,DIVMOD,MULDIV,MULSHR,CDIVSH,
+NOT,NEG,ABS,CSQRT,CLZ,CTZ,MIN,MAX,
+I2FP,F2FP,FP2I,FP2F,
+FECH,CFECH,WFECH,DFECH,
+FECHPLUS,CFECHPLUS,WFECHPLUS,DFECHPLUS,
+STOR,CSTOR,WSTOR,DSTOR,
+STOREPLUS,CSTOREPLUS,WSTOREPLUS,DSTOREPLUS,
+INCSTOR,CINCSTOR,WINCSTOR,DINCSTOR,
+TOA,ATO,AA,
+AF,AS,AFA,ASA,
+CAF,CAS,CAFA,CASA,
+DAF,DAS,DAFA,DASA,
+TOB,BTO,BA,
+BF,BS,BFA,BSA,
+CBF,CBS,CBFA,CBSA,
+DBF,DBS,DBFA,DBSA,
+SAVEAB,LOADBA,
+MOVED,MOVEA,FILL,
+CMOVED,CMOVEA,CFILL,
+DMOVED,DMOVEA,DFILL,
+MEM,
+LOADLIB,GETPROCA,
+SYSCALL0,SYSCALL1,SYSCALL2,SYSCALL3,SYSCALL4,SYSCALL5,
+SYSCALL6,SYSCALL7,SYSCALL8,SYSCALL9,SYSCALL10,
+//DOT,DOTS,
+//ENDWORD, // !! cut the dicc !!!
+JMP,JMPR,LIT2,LIT3,LITF,	// internal
+AND1,OR1,XOR1,NAND1,		// OPTIMIZATION WORDS
+ADD1,SUB1,MUL1,DIV1,
+SHL1,SHR1,SHR01,
+MOD1,DIVMOD1,MULDIV1,
+MULSHR1,CDIVSH1,
+MULSHR2,CDIVSH2,
+MULSHR3,CDIVSH3,
+MIN1,MAX1,
+IFL1,IFG1,IFE1,IFGE1,IFLE1,IFNE1,IFAND1,IFNAND1,
+SHLR,SHLAR,
+FECHa,CFECHa,WFECHa,DFECHa,
+STORa,CSTORa,WSTORa,DSTORa,
+FECH1,FECH2,FECH3,
+CFECH1,CFECH2,CFECH3,
+WFECH1,WFECH2,WFECH3,
+DFECH1,DFECH2,DFECH3,
+STOR1,STOR2,STOR3,
+CSTOR1,CSTOR2,CSTOR3,
+WSTOR1,WSTOR2,WSTOR3,
+DSTOR1,DSTOR2,DSTOR3,
+AA1,BA1,
+
+AFECH,ACFECH,AWFECH,ADFECH,
+AFECHPLUS,ACFECHPLUS,AWFECHPLUS,ADFECHPLUS,
+ASTOR,ACSTOR,AWSTOR,ADSTOR,
+ASTOREPLUS,ACSTOREPLUS,AWSTOREPLUS,ADSTOREPLUS,
+AINCSTOR,ACINCSTOR,AWINCSTOR,ADINCSTOR,
+
+VFECH,VCFECH,VWFECH,VDFECH,
+VFECHPLUS,VCFECHPLUS,VWFECHPLUS,VDFECHPLUS,
+VSTOR,VCSTOR,VWSTOR,VDSTOR,
+VSTOREPLUS,VCSTOREPLUS,VWSTOREPLUS,VDSTOREPLUS,
+VINCSTOR,VCINCSTOR,VWINCSTOR,VDINCSTOR,
+
+DROPLIT,DROPVAR,ADDVAR,STOR0	// 252..255, the table is full
+
+};
 
 //////////////////////////////////////
 // Compiler: from text to dwordcodes
@@ -538,10 +566,33 @@ while (--i>-1) {
 return -1;
 };
 
-// compile a token (int)
-void codetok(int nro)
+// DROP LIT -> DROPLIT, DROP VAR -> DROPVAR
+// It is done late, when the push can not be combined with what follows.
+// Never when a jump target (lastblock) is after the DROP.
+int nofuse=0;
+
+static int fusedrop(int d)
 {
-memcode[memc++]=nro;
+if (d<1 || nofuse || lastblock>d || memcode[d]!=DROP) return 0;
+int t=memcode[d+1],k=t&0xff;
+if (k==LIT) memcode[d]=(t^LIT)|DROPLIT;
+else if (k==VAR) memcode[d]=(t^VAR)|DROPVAR;
+else return 0;
+for (int i=d+1;i<memc-1;i++) memcode[i]=memcode[i+1];
+memc--;
+return 1;
+}
+
+// compile a token (int)
+void codetok(int nro) 
+{ 
+#ifndef OPTOFF
+int k=nro&0xff;
+if (k!=JMPR) {		// the offsets of a block are already calculated
+	if (!fusedrop(memc-3) && k!=LIT && k!=ADR && k!=VAR) fusedrop(memc-2);
+	}
+#endif
+memcode[memc++]=nro; 
 }
 
 // close variable definition with a place when no definition
@@ -574,6 +625,7 @@ void compilaCODE(char *str)
 {
 int ex=0;
 closevar();
+lastblock=memc;
 if (*(str+1)==':') { ex=1;str++; } // exported
 dicc[cntdicc].nombre=str+1;
 dicc[cntdicc].mem=memc;
@@ -703,6 +755,7 @@ lastblock=memc;
 void anonIn(void)
 {
 pushA(memc);
+lastblock=memc;
 codetok(JMP);
 level++;
 lastblock=memc;
@@ -713,6 +766,7 @@ void anonOut(void)
 {
 int from=popA();
 memcode[from]|=(memc<<8);	// patch jmp
+lastblock=memc;
 codetok((from+1)<<8|LIT);
 level--;
 lastblock=memc;
@@ -757,6 +811,13 @@ switch(n) {
 	case ABS: t=lite(tok1);if (t<0)t=-t;back1(t);return 1;
 	case CSQRT: t=isqrt(lite(tok1));back1(t);return 1;
 	case CLZ: t=iclz(lite(tok1));back1(t);return 1;
+	case I2FP: back1(tofloat(lite(tok1),150));return 1;
+	case F2FP: back1(tofloat(lite(tok1),134));return 1;
+	case FP2I: back1(fromfloat(lite(tok1),0));return 1;
+	case FP2F: back1(fromfloat(lite(tok1),16));return 1;
+	case CTZ: t=ictz(lite(tok1));back1(t);return 1;
+	case MIN: t=lite(tok1)<lite(tok2)?lite(tok1):lite(tok2);if ((tok2&0xff)==LIT) { back(t);return 1; } break;
+	case MAX: t=lite(tok1)>lite(tok2)?lite(tok1):lite(tok2);if ((tok2&0xff)==LIT) { back(t);return 1; } break;
 	}
 
 return 0;
@@ -788,13 +849,18 @@ if (n==4) { dicc[cntdicc-1].info|=4;anonOut();return; }		//]	etiqueta;push
 ///////////////////////// OPTIMIZATION
 // CONSTANT FOLDING
 #ifndef INLINEOFF
-if (n>=AND && n<=CLZ && (tokpre&0xff)==LIT) {
+if (n>=AND && n<=FP2F && (tokpre&0xff)==LIT) {
 	if (constfold(n,tokpre,tokpre2)==1) return;
 	}
 #endif
 // optimize conditional jump to short version
 if (n>=IFL && n<=IFNAND && (tokpre&0xff)==LIT && (tokpre<<8>>16)==(tokpre>>8)) {
 	memcode[memc-1]=((tokpre<<8)&0xffff0000)|(n-IFL+IFL1);
+	return;
+	}
+// NRO MIN / NRO MAX
+if ((n==MIN||n==MAX) && (tokpre&0xff)==LIT) {
+	memcode[memc-1]=(tokpre^LIT)|((n==MIN)?MIN1:MAX1);
 	return;
 	}
 // SHLR  (<<)(>>)
@@ -851,6 +917,17 @@ if ((tokpre&0xff)==LIT && (n==AA||n==BA)) {
 	memcode[memc-1]=(tokpre^LIT)|((n==AA)?AA1:BA1);
 	return;
 	}
+// 0 'var !
+if (n==STOR && (tokpre&0xff)==ADR && tokpre2==LIT) {
+	memcode[memc-2]=(tokpre^ADR)|STOR0;
+	memc--;
+	return;
+	}
+// var +
+if (n==ADD && (tokpre&0xff)==VAR) {
+	memcode[memc-1]=(tokpre&~0xff)|ADDVAR;
+	return;
+	}
 // 'adr !..+!
 if (n>=FECH && n<=DINCSTOR) {
 	if ((tokpre&0xff)==ADR) {
@@ -876,7 +953,12 @@ codetok(n);
 
 void compilainline(int memt)
 {
-int i;
+int i,jumps=0;
+for(i=memt;(memcode[i]!=0)&&(memcode[i]&0xff)!=JMP;i++) {
+	int k=memcode[i]&0xff;
+	if (k==JMPR||(k>=ZIF&&k<=IFBT)||(k>=IFL1&&k<=IFNAND1)) jumps=1;
+	}
+nofuse=jumps;
 for(i=memt;(memcode[i]!=0)&&(memcode[i]&0xff)!=JMP;i++) {
 	if (memcode[i]>=AND&&memcode[i]<=BA) {
 		compilaMAC(memcode[i]);
@@ -887,6 +969,8 @@ for(i=memt;(memcode[i]!=0)&&(memcode[i]&0xff)!=JMP;i++) {
 if ((memcode[i]&0xff)==JMP) {
 	codetok((memcode[i]^JMP)|CALL);
 	}
+nofuse=0;
+if (jumps) lastblock=memc;	// there are jump targets inside
 }
 
 // compile word
@@ -1283,6 +1367,13 @@ switch(op&0xff){
 	case ABS:if(TOS<0)TOS=-TOS;return;		//ABS
 	case CSQRT:TOS=isqrt(TOS);return;		//CSQRT
 	case CLZ:TOS=iclz(TOS);return;			//CLZ
+	case CTZ:TOS=ictz(TOS);return;
+	case MIN:if(*NOS<TOS)TOS=*NOS;NOS--;return;
+	case MAX:if(*NOS>TOS)TOS=*NOS;NOS--;return;
+	case I2FP:TOS=tofloat(TOS,150);return;
+	case F2FP:TOS=tofloat(TOS,134);return;
+	case FP2I:TOS=fromfloat(TOS,0);return;
+	case FP2F:TOS=fromfloat(TOS,16);return;
 	case FECH:TOS=*(__int64*)TOS;return;	//@
 	case CFECH:TOS=*(char*)TOS;return;	//C@
 	case WFECH:TOS=*(__int16*)TOS;return;//W@
@@ -1521,6 +1612,8 @@ switch(op&0xff){
 	case DSTOR3:*(__int32*)((TOS<<3)+(*NOS))=*(NOS-1);TOS=*(NOS-2);NOS-=3;return;//3<<+D!
 	case AA1:REGA+=(op>>8);return;//LIT A+
 	case BA1:REGB+=(op>>8);return;//LIT B+
+	case MIN1:{__int64 k=(int)op>>8;if(k<TOS)TOS=k;}return;
+	case MAX1:{__int64 k=(int)op>>8;if(k>TOS)TOS=k;}return;
 
 	//(__int64)&memdata[op>>8]
 	// 'var MEM
@@ -1574,6 +1667,11 @@ switch(op&0xff){
 	case VCINCSTOR:op=*(__int64*)&memdata[op>>8];*(char*)op+=TOS;TOS=*NOS;NOS--;return;//C+!
 	case VWINCSTOR:op=*(__int64*)&memdata[op>>8];*(__int16*)op+=TOS;TOS=*NOS;NOS--;return;//W+!
 	case VDINCSTOR:op=*(__int64*)&memdata[op>>8];*(__int32*)op+=TOS;TOS=*NOS;NOS--;return;//D+!
+	// superinstructions
+	case DROPLIT:TOS=op>>8;return;
+	case DROPVAR:TOS=*(__int64*)&memdata[op>>8];return;
+	case ADDVAR:TOS+=*(__int64*)&memdata[op>>8];return;
+	case STOR0:*(__int64*)&memdata[op>>8]=0;return;
 #endif
 	}
 }
